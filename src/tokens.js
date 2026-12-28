@@ -1,6 +1,24 @@
 import { normalizeSheet } from './rules.js';
 
 export const TOKEN_SHEET_KEY = 'br.ficha-dnd2024/character-sheet';
+export const TOKEN_DISPLAY_KEY = 'br.ficha-dnd2024/vitals-display';
+
+export function tokenDisplay(item) {
+  const mode = item?.metadata?.[TOKEN_DISPLAY_KEY];
+  return ['numbers','bar','off'].includes(mode) ? mode : 'numbers';
+}
+
+export function vitals(sheet) {
+  return { hp: sheet.hp, maxHp: sheet.maxHp, tempHp: sheet.tempHp, ac: sheet.ac };
+}
+
+export function vitalRatio(sheet) {
+  return Math.max(0, Math.min(1, sheet.hp / Math.max(1, sheet.maxHp)));
+}
+
+export function vitalColor(ratio) {
+  return ratio > .5 ? '#42b96c' : ratio > .25 ? '#e6ad39' : '#df4c48';
+}
 
 export function isCharacterToken(item) {
   return item?.type === 'IMAGE' && item.layer === 'CHARACTER';

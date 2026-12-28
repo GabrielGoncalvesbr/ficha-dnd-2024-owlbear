@@ -1,5 +1,6 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { tokenImageUrl } from './tokens.js';
+import { startTokenVitals } from './token-vitals.js';
 
 const CARD_ID = 'br.ficha-dnd2024/roll-card';
 const queue = [];
@@ -47,6 +48,7 @@ async function showNext() {
 }
 
 if (OBR.isAvailable) OBR.onReady(() => {
+  void OBR.player.getRole().then(startTokenVitals).catch(() => startTokenVitals('PLAYER'));
   OBR.broadcast.onMessage('br.ficha-dnd2024/roll', ({data}) => {
     if (!data || (typeof data.message !== 'string' && !data.roll)) return;
     if (queue.length >= 5) queue.shift();

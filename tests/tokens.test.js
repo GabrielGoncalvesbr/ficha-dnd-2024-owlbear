@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { newSheet } from '../src/rules.js';
-import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl } from '../src/tokens.js';
+import { TOKEN_SHEET_KEY, TOKEN_DISPLAY_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl, tokenDisplay, vitals, vitalRatio, vitalColor } from '../src/tokens.js';
+
+test('indicadores usam PV, CA e modo de exibição', () => {
+  const sheet = {hp: 25, maxHp: 50, tempHp: 3, ac: 16};
+  assert.deepEqual(vitals(sheet), sheet);
+  assert.equal(vitalRatio(sheet), .5);
+  assert.equal(vitalRatio({hp: 5, maxHp: 0}), 1);
+  assert.equal(vitalRatio({hp: -5, maxHp: 10}), 0);
+  assert.notEqual(vitalColor(.9), vitalColor(.1));
+  assert.equal(tokenDisplay({metadata:{[TOKEN_DISPLAY_KEY]:'bar'}}), 'bar');
+  assert.equal(tokenDisplay({metadata:{}}), 'numbers');
+});
 
 test('retratos usam a imagem do token quando disponível', () => {
   assert.equal(tokenImageUrl({ type: 'IMAGE', image: { url: 'https://example.com/token.png' } }), 'https://example.com/token.png');
