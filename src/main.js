@@ -1,4 +1,5 @@
 import OBR from '@owlbear-rodeo/sdk';
+import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor } from './chat.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
 
@@ -8,9 +9,20 @@ let sheet = newSheet();
 let tab = 'resumo';
 let share = true;
 let connected = false;
-let history = [];
+let localRolls = [];
+let roomMetadata = {};
+let playerName = '';
+let pendingWrites = Promise.resolve();
+let localChatKey = 'ficha-dnd2024-chat-local';
 let notice = '';
 let noticeTimer;
+function loadLocalChat() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(localChatKey) || '[]');
+    localRolls = Array.isArray(saved) ? chatEntries({},saved) : [];
+  } catch { localRolls = []; }
+}
+loadLocalChat();
 try {
   const saved = localStorage.getItem(STORAGE);
   if (saved) sheet = normalizeSheet(JSON.parse(saved));
@@ -105,7 +117,7 @@ function spellsView() {
   </article>`).join('')}${btn('+ Adicionar magia','add-spell')}</section>`;
 }
 function render() {
-  const tabs = [['resumo','Resumo'],['atributos','Atributos'],['ataques','Ataques'],['magias','Magias'],['notas','Notas'],['rolagens','Rolagens']];
+  const tabs = [['resumo','Resumo'],['atributos','Atributos'],['ataques','Ataques'],['magias','Magias'],['notas','Notas'],['rolagens','Chat']];
   const content = tab === 'resumo' ? summary() : tab === 'atributos' ? abilitiesView() : tab === 'ataques' ? attacksView() :
     tab === 'magias' ? spellsView() : tab === 'notas' ? `<section class="panel"><h2>Registro</h2>${area('Características e talentos','features')}${area('Equipamento','equipment')}${area('Notas','notes')}</section>` : rollsView();
   app.innerHTML = `<header><div class="brand"><img src="${import.meta.env.BASE_URL}icon.svg" alt=""><div><p class="eyebrow">D&D • 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
@@ -114,23 +126,66 @@ function render() {
     <nav aria-label="Seções da ficha">${tabs.map(([id,label]) => btn(label,'tab',`data-id="${id}" class="${tab === id ? 'active' : ''}"`)).join('')}</nav>
     <main>${content}</main><footer><div class="actions">${btn('Exportar ficha','export')}${btn('Importar ficha','import')}
     <input id="import-file" type="file" accept=".json,application/json" hidden></div><div id="notice" role="status">${esc(notice)}</div></footer>`;
+  if (tab === 'rolagens') {
+    const log = document.querySelector('#roll-chat');
+    log.scrollTop = log.scrollHeight;
+  }
 }
 function rollsView() {
   return `<section class="panel"><h2>Rolagem livre</h2>
   <form id="formula-form"><label class="field"><span>Fórmula</span><input name="formula" value="1d20" required></label><button>Rolar</button></form>
   <p class="muted">Os testes oferecem opções de vantagem, desvantagem e bônus adicional antes de rolar.</p>
   <label class="check"><input type="checkbox" data-share ${share ? 'checked' : ''}> Compartilhar rolagens no Owlbear</label></section>
-  <section class="panel"><h2>Histórico</h2>${history.length ? history.map(h => `<div class="entry"><strong>${esc(h.label)} · ${h.total}</strong><p class="muted">${esc(h.detail)}</p></div>`).join('') : '<p class="muted">Nenhuma rolagem nesta sessão.</p>'}
-  ${btn('Limpar histórico','clear-history')}</section>`;
+  <section class="panel"><h2>Chat de rolagens</h2>
+  <p class="muted">Histórico compartilhado da sala. Resultados naturais de d20 aparecem em vermelho ou verde.</p>
+  <div id="roll-chat" class="roll-chat" role="log" aria-live="polite">${chatMarkup()}</div></section>`;
 }
-async function record(label, total, detail) {
-  history.unshift({label,total,detail});
-  history = history.slice(0,50);
+function chatMarkup() {
+  const entries = chatEntries(roomMetadata,localRolls);
+  if (!entries.length) return '<p class="muted">Nenhuma rolagem registrada.</p>';
+  return entries.map(h => {
+    const color = rollColor(h.natural);
+    const tag = h.natural === 1 ? ' · 1 natural' : h.natural === 20 ? ' · 20 natural' : '';
+    const time = new Date(h.time).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+    return `<article class="roll-message ${color}"><div class="roll-heading">
+      <strong>${esc(h.name)}</strong><time>${esc(time)}</time></div>
+      ${h.player && h.player !== h.name ? `<small>${esc(h.player)}</small>` : ''}
+      <div class="roll-result"><span>${esc(h.label)}</span><b>${h.total}${tag}</b></div>
+      <p>${esc(h.detail)}</p></article>`;
+  }).join('');
+}
+function refreshChat() {
+  const log = document.querySelector('#roll-chat');
+  if (log) { log.innerHTML = chatMarkup(); log.scrollTop = log.scrollHeight; }
+}
+async function record(label, total, detail, natural = null) {
+  const entry = {
+    id: globalThis.crypto?.randomUUID?.() || Date.now()+'-'+Math.random().toString(36).slice(2),
+    time: Date.now(), name: (sheet.name || 'Personagem').slice(0,150),
+    player: playerName.slice(0,100), label: String(label).slice(0,150),
+    total, detail: String(detail).slice(0,500), natural
+  };
   toast(`${label}: ${total} (${detail})`);
-  if (connected && share) {
-    try { await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {message: `${sheet.name}: ${label} — ${total} (${detail})`}); }
-    catch { toast('Rolagem concluída, mas não foi possível compartilhá-la.'); }
+  if (connected && share && OBR.player.id) {
+    const key = CHAT_PREFIX + OBR.player.id;
+    const write = pendingWrites.then(async () => {
+      const metadata = await OBR.room.getMetadata();
+      const previous = Array.isArray(metadata[key]) ? metadata[key] : [];
+      const entries = [...previous,entry].slice(-ROLLS_PER_PLAYER);
+      await OBR.room.setMetadata({[key]: entries});
+      roomMetadata = {...roomMetadata, [key]: entries};
+      refreshChat();
+    });
+    pendingWrites = write.catch(() => {});
+    try {
+      await write;
+      try { await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {message: `${entry.name}: ${entry.label} — ${total} (${entry.detail})`}); } catch { /* O histórico já foi salvo. */ }
+      return;
+    } catch { toast('Não foi possível salvar na sala. Rolagem mantida localmente.'); }
   }
+  localRolls = [...localRolls,entry].slice(-200);
+  try { localStorage.setItem(localChatKey,JSON.stringify(localRolls)); } catch { /* Histórico disponível nesta sessão. */ }
+  refreshChat();
 }
 function prepareRoll(label, bonus) {
   const dialog = document.querySelector('#roll-dialog');
@@ -156,7 +211,7 @@ async function d20(label,bonus) {
   const r = await prepareRoll(label,bonus);
   if (!r) return;
   const choice = r.mode === 'adv' ? ' · vantagem' : r.mode === 'dis' ? ' · desvantagem' : '';
-  return record(label,r.total,`${r.dice.join(', ')} ${signed(r.bonus)}${choice}`);
+  return record(label,r.total,`${r.dice.join(', ')} ${signed(r.bonus)}${choice}`,r.die);
 }
 function commit() {
   sheet = normalizeSheet(sheet);
@@ -233,7 +288,7 @@ app.addEventListener('click', async e => {
         else if (r.total >= 10) sheet.deathSuccess++;
         else sheet.deathFailure = Math.min(3,sheet.deathFailure+1);
         const outcome = sheet.hp === 1 ? 'Recuperou 1 PV' : `Sucessos ${sheet.deathSuccess}, falhas ${sheet.deathFailure}`;
-        await record('Teste contra a morte',r.total,`${r.dice.join(', ')} ${signed(r.bonus)} · ${outcome}`);
+        await record('Teste contra a morte',r.total,`${r.dice.join(', ')} ${signed(r.bonus)} · ${outcome}`,r.die);
         commit(); return;
       }
       case 'rest':
@@ -262,7 +317,6 @@ app.addEventListener('click', async e => {
         }
         toast(s.name+' conjurada.'); return;
       }
-      case 'clear-history': history = []; render(); return;
       case 'import': document.querySelector('#import-file').click(); return;
       case 'export': {
         const blob = new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'});
@@ -288,7 +342,8 @@ app.addEventListener('submit', async e => {
     try {
       const formula = new FormData(e.target).get('formula');
       const r = rollFormula(formula);
-      await record(formula,r.total,r.dice.join(', ')); render(); toast('Rolagem registrada.');
+      const natural = /^\s*1d20(?:\s*[+-]\s*\d+)?\s*$/i.test(formula) ? r.dice[0] : null;
+      await record(formula,r.total,r.dice.join(', '),natural); render(); refreshChat(); toast('Rolagem registrada.');
     } catch (err) { toast(err.message); }
   }
   if (e.target.id === 'health-form') {
@@ -304,4 +359,16 @@ app.addEventListener('submit', async e => {
   }
 });
 render();
-if (OBR.isAvailable) OBR.onReady(() => { connected = true; render(); });
+if (OBR.isAvailable) OBR.onReady(async () => {
+  connected = true;
+  localChatKey += '/' + OBR.room.id;
+  loadLocalChat();
+  OBR.room.onMetadataChange(metadata => { roomMetadata = metadata; refreshChat(); });
+  try {
+    const [metadata,name] = await Promise.all([OBR.room.getMetadata(),OBR.player.getName()]);
+    roomMetadata = metadata;
+    playerName = name || '';
+  } catch { toast('Não foi possível carregar o histórico da sala.'); }
+  render();
+  refreshChat();
+});

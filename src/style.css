@@ -77,6 +77,20 @@ footer { padding: 0 1rem 1rem; }
 .roll-options legend { font-size: .85rem; color: var(--muted); }
 .roll-options label { display: flex; align-items: center; gap: .2rem; }
 input[type="radio"] { accent-color: #d8a45c; }
+.roll-chat { display: flex; flex-direction: column; gap: .55rem; max-height: 440px; overflow-y: auto; padding: .15rem .3rem .15rem 0; }
+.roll-message {
+  border: 1px solid var(--border); border-left: 4px solid #8a819e;
+  border-radius: 9px; background: #202132; padding: .65rem .8rem; overflow-wrap: anywhere;
+}
+.roll-heading, .roll-result { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.roll-heading time, .roll-message small { color: var(--muted); font-size: .75rem; }
+.roll-result { margin-top: .3rem; }
+.roll-result b { color: var(--accent); }
+.roll-message p { color: var(--muted); font-size: .82rem; margin: .25rem 0 0; }
+.roll-message.failure { background: #44242b; border-color: #d85a66; color: #ffabb1; }
+.roll-message.failure .roll-result b, .roll-message.failure p { color: #ffabb1; }
+.roll-message.critical { background: #1d3930; border-color: #48b57a; color: #9cf2bd; }
+.roll-message.critical .roll-result b, .roll-message.critical p { color: #9cf2bd; }
 @media (max-width: 480px) {
   .three, .slots { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .ability-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
