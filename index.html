@@ -22,6 +22,10 @@
     <form method="dialog">
       <h2 id="roll-title">Preparar teste</h2>
       <p id="roll-description" class="muted"></p>
+      <label id="target-field" class="field" hidden><span>Alvo do ataque</span>
+        <select id="attack-target" name="target"></select>
+        <small id="target-hint" class="muted"></small>
+      </label>
       <fieldset class="roll-options">
         <legend>Tipo de rolagem</legend>
         <label><input type="radio" name="mode" value="normal" checked> Normal</label>

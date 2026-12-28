@@ -38,3 +38,4 @@ test('importação limita valores e preserva dados válidos', () => {
 });
 
 import './tokens.test.js';
+import './combat.test.js';

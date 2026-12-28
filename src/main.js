@@ -1,5 +1,6 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
+import { resolveAttack, applyDamage } from './combat.js';
 import { TOKEN_SHEET_KEY, TOKEN_DISPLAY_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl, tokenDisplay, vitals } from './tokens.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
@@ -20,6 +21,7 @@ let tokenDirty = false;
 let playerRole = '';
 let lastVitals = '';
 let pendingVitals = Promise.resolve();
+let attackBusy = false;
 let localRolls = [];
 let roomMetadata = {};
 let playerName = '';
@@ -246,7 +248,7 @@ function attacksView() {
   return `<section class="panel"><h2>Ataques</h2>
     ${sheet.attacks.map((a,i) => `<article class="entry">
       <strong>${esc(a.name)}</strong><p class="muted">Dano ${esc(a.damage)} ${signed(a.damageBonus)}</p>
-      <div class="actions">${btn('Atacar '+signed(mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus),'attack',`data-id="${i}"`)}
+      <div class="actions">${btn('Mirar e atacar '+signed(mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus),'attack',`data-id="${i}"`)}
       ${btn('Rolar dano','damage',`data-id="${i}"`)}${btn('Editar','edit-attack',`data-id="${i}"`)}
       ${btn('Remover','remove-attack',`data-id="${i}" class="quiet"`)}</div>
     </article>`).join('')}
@@ -401,7 +403,7 @@ async function record(label, total, detail, natural = null) {
   try { localStorage.setItem(localChatKey,JSON.stringify(localRolls)); } catch { /* Histórico disponível nesta sessão. */ }
   refreshChat();
 }
-function prepareRoll(label, bonus) {
+function prepareRoll(label, bonus, targets = null) {
   const dialog = document.querySelector('#roll-dialog');
   const form = dialog.querySelector('form');
   if (dialog.open) return Promise.resolve(null);
@@ -409,6 +411,20 @@ function prepareRoll(label, bonus) {
   dialog.returnValue = 'cancel';
   dialog.querySelector('#roll-title').textContent = label;
   dialog.querySelector('#roll-description').textContent = 'Bônus da ficha ' + signed(bonus);
+  const targetField = dialog.querySelector('#target-field');
+  const targetSelect = dialog.querySelector('#attack-target');
+  targetField.hidden = !targets;
+  targetSelect.replaceChildren(new Option('Sem alvo · somente rolar', ''));
+  if (targets) {
+    dialog.querySelector('#target-hint').textContent = targets.length
+      ? 'Escolha uma ficha vinculada. O token selecionado no mapa será pré-selecionado.'
+      : 'Nenhum outro token com ficha vinculada está disponível.';
+    for (const token of targets) {
+      const name = tokenSheet(token)?.sheet.name || token.name || 'Personagem';
+      targetSelect.add(new Option(name + (token.name && token.name !== name ? ' · ' + token.name : ''),token.id));
+    }
+    targetSelect.value = targets.some(t => t.id === selectedTokenId) ? selectedTokenId : '';
+  }
   return new Promise(resolve => {
     dialog.addEventListener('close', () => {
       if (dialog.returnValue !== 'roll') { resolve(null); return; }
@@ -416,10 +432,53 @@ function prepareRoll(label, bonus) {
       const extra = Math.trunc(clamp(data.get('extra'),-99,99));
       const totalBonus = bonus + extra;
       const mode = ['normal','adv','dis'].includes(data.get('mode')) ? data.get('mode') : 'normal';
-      resolve({ ...rollD20(totalBonus,mode), bonus: totalBonus, mode });
+      resolve({ ...rollD20(totalBonus,mode), bonus: totalBonus, mode,
+        targetId: targets ? String(data.get('target') || '') : '' });
     }, { once: true });
     dialog.showModal();
   });
+}
+async function targetedAttack(attack) {
+  if (attackBusy) return;
+  attackBusy = true;
+  try {
+    const bonus = mod(sheet.abilities[attack.ability]) + (attack.proficient ? proficiency(sheet.level) : 0) + attack.bonus;
+    const targets = connected && sceneReady
+      ? characterTokens.filter(t => t.id !== linkedTokenId && (t.visible || playerRole === 'GM') && tokenSheet(t))
+      : [];
+    const roll = await prepareRoll(attack.name,bonus,targets);
+    if (!roll) return;
+    const choice = roll.mode === 'adv' ? ' · vantagem' : roll.mode === 'dis' ? ' · desvantagem' : '';
+    const detail = roll.dice.join(', ') + ' ' + signed(roll.bonus) + choice;
+    if (!roll.targetId) { await record(attack.name,roll.total,detail,roll.die); return; }
+    if (!targets.some(t => t.id === roll.targetId)) throw new Error('Alvo inválido.');
+    await pendingVitals;
+    let outcome, targetName = 'Alvo', revision = '';
+    try {
+      await OBR.scene.items.updateItems([roll.targetId], items => {
+        const token = items[0], data = isCharacterToken(token) && tokenSheet(token);
+        if (!data) return;
+        targetName = data.sheet.name || token.name || 'Alvo';
+        outcome = resolveAttack(attack,roll,data.sheet);
+        if (!outcome.hit) return;
+        revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
+        token.metadata[TOKEN_SHEET_KEY] = makeTokenSheet(applyDamage(data.sheet,outcome.damage),revision);
+      });
+      if (!outcome) throw new Error('A ficha do alvo não está disponível.');
+      if (revision) {
+        const [updated] = await OBR.scene.items.getItems([roll.targetId]);
+        if (tokenSheet(updated)?.revision !== revision) throw new Error('Não foi possível confirmar o dano. Confira a ficha do alvo.');
+      }
+    } catch (err) {
+      await record(attack.name,roll.total,detail + ' · ' + targetName + ' · dano não confirmado',roll.die);
+      toast(err.message || 'Não foi possível atualizar o alvo. Confira a ficha com o mestre.');
+      return;
+    }
+    const result = outcome.hit
+      ? (outcome.critical ? 'Crítico' : 'Acerto') + ' · ' + outcome.damage + ' de dano (' + outcome.dice.join(', ') + ')'
+      : 'Errou';
+    await record(attack.name,roll.total,detail + ' · ' + targetName + ' · ' + result,roll.die);
+  } finally { attackBusy = false; }
 }
 async function d20(label,bonus) {
   const r = await prepareRoll(label,bonus);
@@ -566,7 +625,7 @@ app.addEventListener('click', async e => {
       case 'remove-attack':
         if (!confirm('Remover este ataque salvo?')) return;
         sheet.attacks.splice(+id,1); attackDraft = null; attackIndex = null; commit(); return;
-      case 'attack': { const a = sheet.attacks[id]; await d20(a.name,mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus); break; }
+      case 'attack': await targetedAttack({...sheet.attacks[id]}); break;
       case 'damage': {
         const a = sheet.attacks[id];
         const r = rollFormula(a.damage);
