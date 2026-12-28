@@ -186,9 +186,9 @@ function combatView() {
   </div><div class="sheet-column">${abilitiesView()}</div></div>`;
 }
 function equipmentView() {
-  return `<section class="panel"><h2>Equipamentos</h2>${area('Inventário e moedas','equipment')}</section>
+  return `<div class="equipment-view"><section class="panel"><h2>Equipamentos</h2>${area('Inventário e moedas','equipment')}</section>
     <section class="panel"><h2>Características e habilidades</h2>${area('Características de classe, espécie e talentos','features')}</section>
-    <section class="panel"><h2>Personalidade e anotações</h2>${area('Notas do personagem','notes')}</section>`;
+    <section class="panel"><h2>Personalidade e anotações</h2>${area('Notas do personagem','notes')}</section></div>`;
 }
 function abilitiesView() {
   return `<section class="panel"><h2>Atributos e salvaguardas</h2><div class="ability-grid">
@@ -232,16 +232,32 @@ function spellsView() {
   <label class="field"><span>Atributo de conjuração</span><select data-field="spellAbility">${abilityOptions(sheet.spellAbility)}</select></label>
   <div class="stats"><span>CD <b>${8+proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])}</b></span>
   ${btn('Ataque mágico '+signed(proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])),'spell-attack')}</div>
-  <h3>Espaços de magia</h3>${btn('Calcular pela classe e nível','class-slots')}<div class="slots">${sheet.spellSlots.map((s,i) => `<div class="slot"><strong>Nível ${i+1}</strong>
-    <label>Máx. <input type="number" min="0" max="9" data-slot="${i}:max" value="${s.max}"></label>
-    <label>Usados <input type="number" min="0" max="${s.max}" data-slot="${i}:used" value="${s.used}"></label></div>`).join('')}</div>
-  <p class="muted">Configure os espaços conforme sua classe e multiclasse. Espaços de Pacto podem ser anotados separadamente nas notas.</p></section>
-  <section class="panel"><h2>Magias</h2>${sheet.spells.map((s,i) => `<article class="entry">
-    <div class="grid two"><label class="field"><span>Nome</span><input data-spell="${i}:name" value="${esc(s.name)}"></label>
-    <label class="field"><span>Nível (0 = truque)</span><input type="number" min="0" max="9" data-spell="${i}:level" value="${s.level}"></label></div>
-    <label class="field"><span>Notas</span><textarea data-spell="${i}:notes">${esc(s.notes)}</textarea></label>
-    <div class="actions">${btn('Conjurar','cast',`data-id="${i}"`)}${btn('Remover','remove-spell',`data-id="${i}" class="quiet"`)}</div>
-  </article>`).join('')}${btn('+ Adicionar magia','add-spell')}</section>`;
+  <div class="actions spell-tools">${btn('Calcular espaços pela classe e nível','class-slots')}</div>
+  <p class="muted">Os espaços podem ser ajustados em cada círculo.</p></section>
+  <section class="panel spellbook"><h2>Magias por círculo</h2>
+    ${Array.from({length:10},(_,level) => {
+      const slot = sheet.spellSlots[level-1];
+      const spells = sheet.spells.map((s,i) => ({...s,i})).filter(s => s.level === level);
+      return `<section class="spell-circle" id="circle-${level}">
+        <div class="circle-heading"><h3>${level === 0 ? 'Truques' : level + 'º círculo'}</h3>
+        ${btn('+ Magia','add-spell',`data-id="${level}"`)}</div>
+        ${slot ? `<div class="circle-slots"><span>Espaços</span>
+          <label>Máx. <input aria-label="Espaços máximos do círculo ${level}" type="number" min="0" max="9" data-slot="${level-1}:max" value="${slot.max}"></label>
+          <label>Usados <input aria-label="Espaços usados do círculo ${level}" type="number" min="0" max="${slot.max}" data-slot="${level-1}:used" value="${slot.used}"></label></div>` : ''}
+        ${spells.length ? spells.map(s => `<article class="spell-entry">
+          <div class="spell-entry-head"><strong>${esc(s.name || 'Magia sem nome')}</strong>
+          ${btn('Conjurar','cast',`data-id="${s.i}"`)}</div>
+          <details data-section="spell-${s.i}"><summary>Editar magia</summary>
+            <label class="field"><span>Nome</span><input data-spell="${s.i}:name" value="${esc(s.name)}"></label>
+            <label class="field"><span>Círculo</span><select data-spell="${s.i}:level">
+              ${Array.from({length:10},(_,n) => `<option value="${n}" ${n === level ? 'selected' : ''}>${n === 0 ? 'Truque' : n + 'º círculo'}</option>`).join('')}
+            </select></label>
+            <label class="field"><span>Notas</span><textarea data-spell="${s.i}:notes">${esc(s.notes)}</textarea></label>
+            ${btn('Remover','remove-spell',`data-id="${s.i}" class="quiet"`)}
+          </details></article>`).join('') : '<p class="circle-empty">Nenhuma magia neste círculo.</p>'}
+      </section>`;
+    }).join('')}
+  </section>`;
 }
 function render() {
   const openSections = new Set([...app.querySelectorAll('details[open][data-section]')].map(el => el.dataset.section));
@@ -408,10 +424,15 @@ app.addEventListener('change', async e => {
   } else if (d.attack || d.spell) {
     const [i,k] = (d.attack || d.spell).split(':');
     const item = d.attack ? sheet.attacks[i] : sheet.spells[i];
-    item[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+    item[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' || (d.spell && k === 'level') ? Number(el.value) : el.value;
   } else return;
   sheet = normalizeSheet(sheet);
   save();
+  if (d.spell && d.spell.endsWith(':level')) { render(); return; }
+  if (d.spell && d.spell.endsWith(':name')) {
+    const title = el.closest('.spell-entry')?.querySelector('.spell-entry-head strong');
+    if (title) title.textContent = el.value || 'Magia sem nome';
+  }
   if (d.field === 'name') document.querySelector('h1').textContent = sheet.name || 'Ficha de personagem';
   if (el.type === 'number' || el.tagName === 'SELECT' || el.type === 'checkbox') {
     setTimeout(() => {
@@ -502,7 +523,15 @@ app.addEventListener('click', async e => {
         await record('Dano · '+a.name,total,r.dice.join(', ')+' '+signed(a.damageBonus)); break;
       }
       case 'spell-attack': await d20('Ataque mágico',proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])); break;
-      case 'add-spell': sheet.spells.push({name:'Nova magia',level:0,notes:''}); commit(); return;
+      case 'add-spell': {
+        if (sheet.spells.length >= 300) { toast('Limite de 300 magias atingido.'); return; }
+        const level = Math.trunc(clamp(id,0,9));
+        const index = sheet.spells.length;
+        sheet.spells.push({name:'Nova magia',level,notes:''}); commit();
+        const details = app.querySelector(`[data-section="spell-${index}"]`);
+        if (details) { details.open = true; const input = details.querySelector('input'); input.focus(); input.select(); }
+        return;
+      }
       case 'remove-spell': sheet.spells.splice(+id,1); commit(); return;
       case 'cast': {
         const s = sheet.spells[id];

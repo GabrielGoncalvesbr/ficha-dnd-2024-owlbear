@@ -66,6 +66,24 @@ main, .sheet-column { display: grid; gap: .8rem; min-width: 0; align-content: st
 .three { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
 .field span { color: var(--muted); font-size: .68rem; }
+.equipment-view { display: grid; gap: .8rem; }
+.equipment-view textarea { background: #fff; background-image: none; line-height: 1.45; }
+.spell-tools { margin-top: .7rem; }
+.spell-circle { border-top: 1px solid #d4d0c5; padding: .65rem 0; }
+.circle-heading, .spell-entry-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.circle-heading h3 { margin: 0; font-size: 1rem; letter-spacing: .025em; }
+.circle-heading button, .spell-entry-head button { font-size: .75rem; }
+.circle-slots { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; margin: .5rem 0; color: var(--muted); font-size: .75rem; }
+.circle-slots > span { font-weight: 700; }
+.circle-slots label { display: flex; align-items: center; gap: .3rem; }
+.circle-slots input[type="number"] { width: 3.2rem; padding: .25rem; }
+.circle-empty { margin: .35rem 0 0; color: var(--muted); font-size: .75rem; }
+.spell-entry { margin-top: .45rem; padding: .55rem .65rem; border: 1px solid #d4d0c5; border-radius: 8px; background: #fff; }
+.spell-entry-head strong { overflow-wrap: anywhere; }
+.spell-entry details { margin-top: .3rem; }
+.spell-entry summary { cursor: pointer; color: var(--muted); font-size: .75rem; }
+.spell-entry details .field { margin: .5rem 0; }
+.spell-entry textarea { background-image: none; line-height: 1.45; }
 .actions { margin-top: .65rem; }
 .combat-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .6rem; }
 .stat-box {

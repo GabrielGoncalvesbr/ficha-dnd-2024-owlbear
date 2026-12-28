@@ -1,0 +1,16 @@
+{
+  "name": "Ficha D&D 2024",
+  "version": "1.8.0",
+  "manifest_version": 1,
+  "description": "Ficha de personagem com cálculos, testes, magias e pontos de vida.",
+  "author": "Ficha D&D",
+  "icon": "https://gabrielgoncalvesbr.github.io/ficha-dnd-2024-owlbear/icon-d20-v1.8.0.svg",
+  "background_url": "https://gabrielgoncalvesbr.github.io/ficha-dnd-2024-owlbear/background.html",
+  "action": {
+    "title": "Ficha D&D 2024",
+    "icon": "https://gabrielgoncalvesbr.github.io/ficha-dnd-2024-owlbear/icon-d20-v1.8.0.svg",
+    "popover": "https://gabrielgoncalvesbr.github.io/ficha-dnd-2024-owlbear/index.html",
+    "width": 760,
+    "height": 800
+  }
+}
