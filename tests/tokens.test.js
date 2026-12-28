@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { newSheet } from '../src/rules.js';
-import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet } from '../src/tokens.js';
+import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl } from '../src/tokens.js';
+
+test('retratos usam a imagem do token quando disponível', () => {
+  assert.equal(tokenImageUrl({ type: 'IMAGE', image: { url: 'https://example.com/token.png' } }), 'https://example.com/token.png');
+  assert.equal(tokenImageUrl({ type: 'IMAGE', image: { url: 'invalid' } }), '');
+  assert.equal(tokenImageUrl(null), '');
+});
 
 test('vincula e recupera fichas de tokens de personagem', () => {
   const sheet = newSheet();

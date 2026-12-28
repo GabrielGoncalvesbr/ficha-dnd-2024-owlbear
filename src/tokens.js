@@ -16,3 +16,12 @@ export function tokenSheet(item) {
 export function makeTokenSheet(sheet, revision) {
   return { revision, sheet: normalizeSheet(sheet) };
 }
+
+export function tokenImageUrl(item) {
+  const value = item?.type === 'IMAGE' ? item.image?.url : null;
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
+  } catch { return ''; }
+}

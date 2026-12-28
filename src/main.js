@@ -1,6 +1,6 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
-import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet } from './tokens.js';
+import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl } from './tokens.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
 
@@ -247,7 +247,8 @@ function render() {
   const openSections = new Set([...app.querySelectorAll('details[open][data-section]')].map(el => el.dataset.section));
   const tabs = [['combate','Ataques e testes'],['equipamentos','Equipamentos e habilidades'],['magias','Magias']];
   const content = tab === 'combate' ? combatView() : tab === 'equipamentos' ? equipmentView() : spellsView();
-  app.innerHTML = `<header><div class="brand"><img src="${import.meta.env.BASE_URL}icon.svg" alt=""><div><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
+  const portrait = tokenImageUrl(characterTokens.find(t => t.id === linkedTokenId));
+  app.innerHTML = `<header><div class="brand"><img class="sheet-portrait" src="${esc(portrait || import.meta.env.BASE_URL + 'icon.svg')}" data-fallback="${esc(import.meta.env.BASE_URL + 'icon.svg')}" alt="${portrait ? 'Token vinculado' : ''}"><div><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
     <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
     <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'}</p></header>
     <div id="token-controls">${tokenBar()}</div>
@@ -260,6 +261,14 @@ function render() {
     log.scrollTop = log.scrollHeight;
   }
 }
+app.addEventListener('error', e => {
+  const img = e.target;
+  if (img instanceof HTMLImageElement && img.dataset.fallback) {
+    const fallback = img.dataset.fallback;
+    delete img.dataset.fallback;
+    img.src = fallback;
+  }
+}, true);
 function rollsView() {
   return `<section class="panel"><h2>Rolagem livre</h2>
   <form id="formula-form"><label class="field"><span>Fórmula</span><input name="formula" value="1d20" required></label><button>Rolar</button></form>
@@ -307,12 +316,14 @@ async function record(label, total, detail, natural = null) {
     player: playerName.slice(0,100), label: String(label).slice(0,150),
     total, detail: String(detail).slice(0,500), natural
   };
-  toast(`${label}: ${total} (${detail})`);
+  if (!connected) toast(`${label}: ${total} (${detail})`);
   if (connected) {
     const who = entry.player && entry.player !== entry.name ? `${entry.name} (${entry.player})` : entry.name;
     try {
       await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {
-        message: `${who}: ${entry.label} — ${total} (${entry.detail})`, natural
+        message: `${who}: ${entry.label} — ${total} (${entry.detail})`, natural,
+        roll: { name: entry.name, player: entry.player, label: entry.label, total,
+          detail: entry.detail, tokenId: linkedTokenId }
       }, { destination: 'ALL' });
     } catch { toast('Não foi possível enviar a notificação da rolagem.'); }
   }

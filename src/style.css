@@ -29,6 +29,7 @@ header {
 }
 .brand { display: flex; align-items: center; gap: .8rem; }
 .brand img { width: 48px; height: 48px; padding: 4px; border: 1px solid var(--line); border-radius: 50%; background: var(--shade); }
+.brand img.sheet-portrait { width: 62px; height: 62px; padding: 0; object-fit: cover; border: 2px solid var(--accent); }
 .eyebrow, h2, h3, .field span, .stat-box span, .ability strong {
   font-size: .74rem; text-transform: uppercase; letter-spacing: .065em; font-weight: 700;
 }
