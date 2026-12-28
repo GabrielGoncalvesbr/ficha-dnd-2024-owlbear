@@ -6,7 +6,7 @@ import './style.css';
 const STORAGE = 'ficha-dnd2024-v1';
 const app = document.querySelector('#app');
 let sheet = newSheet();
-let tab = 'resumo';
+let tab = 'combate';
 let share = true;
 let connected = false;
 let localRolls = [];
@@ -57,20 +57,40 @@ function summary() {
     <button>Aplicar classe</button></form><div class="grid two">
     ${field('Nome','name')}${field('Classe','className')}${field('Subclasse','subclass')}
     ${field('Espécie','species')}${field('Antecedente','background')}${num('Nível','level',1,20)}
-    ${num('Experiência','xp',0,9999999)}
+    ${num('Experiência','xp',0,9999999)}${num('Bônus extra de iniciativa','initiativeBonus',-20,20)}
   </div></section>
-  <section class="panel"><h2>Combate</h2><div class="grid three">
-    ${num('PV atuais','hp',0,sheet.maxHp)}${num('PV máximos','maxHp',1,9999)}${num('PV temporários','tempHp',0,9999)}
-    ${num('Classe de Armadura','ac',0,99)}${num('Deslocamento (m)','speed',0,999)}${num('Bônus de iniciativa extra','initiativeBonus',-20,20)}
-  </div><div class="actions">${btn('Iniciativa '+signed(mod(sheet.abilities.dex)+sheet.initiativeBonus),'initiative')}${btn('Dano / cura','health')}</div>
-  <form id="health-form" hidden><label class="field"><span>Quantidade</span><input name="amount" type="number" min="1" max="9999" value="1" required></label><div class="actions"><button name="kind" value="damage">Aplicar dano</button><button name="kind" value="heal">Curar</button></div></form>
-  </section>
   <section class="panel"><h2>Descanso e sobrevivência</h2>
   <div class="grid two">${num('Dados de vida totais','hitDiceMax',1,20)}${num('Dados de vida gastos','hitDiceUsed',0,sheet.hitDiceMax)}
   ${num('Sucessos contra a morte','deathSuccess',0,3)}${num('Falhas contra a morte','deathFailure',0,3)}</div>
   <label class="field"><span>Tipo de dado de vida</span><select data-field="hitDie">${[6,8,10,12].map(n => `<option value="${n}" ${sheet.hitDie === n ? 'selected' : ''}>d${n}</option>`).join('')}</select></label>
   <div class="actions">${btn('Gastar dado de vida','hit-die')}${btn('Teste contra a morte','death')}${btn('Descanso longo','rest')}</div>
   <p class="muted">O descanso longo recupera PV, dados de vida gastos e espaços de magia. Confirme as condições de descanso com o mestre.</p></section>`;
+}
+function combatView() {
+  return `<section class="panel combat-panel"><h2>Combate</h2>
+    <div class="combat-stats">
+      <div class="stat-box shield"><span>Classe de armadura</span>
+        <input aria-label="Classe de armadura" data-field="ac" type="number" min="0" max="99" value="${sheet.ac}"></div>
+      <div class="stat-box"><span>Iniciativa</span>
+        ${btn(signed(mod(sheet.abilities.dex)+sheet.initiativeBonus),'initiative')}</div>
+      <div class="stat-box"><span>Deslocamento</span>
+        <input aria-label="Deslocamento em metros" data-field="speed" type="number" min="0" max="999" value="${sheet.speed}"><small>metros</small></div>
+    </div>
+    <div class="grid three hp-grid">${num('PV atuais','hp',0,sheet.maxHp)}${num('PV máximos','maxHp',1,9999)}${num('PV temporários','tempHp',0,9999)}</div>
+    <div class="actions">${btn('Dano / cura','health')}</div>
+    <form id="health-form" hidden><label class="field"><span>Quantidade</span><input name="amount" type="number" min="1" max="9999" value="1" required></label>
+    <div class="actions"><button name="kind" value="damage">Aplicar dano</button><button name="kind" value="heal">Curar</button></div></form>
+  </section>
+  <div class="combat-columns"><div class="sheet-column">
+    <details class="sheet-details" data-section="identity"><summary>Dados do personagem e descanso</summary>${summary()}</details>
+    ${attacksView()}
+    <details class="sheet-details" data-section="chat"><summary>Chat de rolagens e histórico</summary>${rollsView()}</details>
+  </div><div class="sheet-column">${abilitiesView()}</div></div>`;
+}
+function equipmentView() {
+  return `<section class="panel"><h2>Equipamentos</h2>${area('Inventário e moedas','equipment')}</section>
+    <section class="panel"><h2>Características e habilidades</h2>${area('Características de classe, espécie e talentos','features')}</section>
+    <section class="panel"><h2>Personalidade e anotações</h2>${area('Notas do personagem','notes')}</section>`;
 }
 function abilitiesView() {
   return `<section class="panel"><h2>Atributos e salvaguardas</h2><div class="ability-grid">
@@ -117,16 +137,17 @@ function spellsView() {
   </article>`).join('')}${btn('+ Adicionar magia','add-spell')}</section>`;
 }
 function render() {
-  const tabs = [['resumo','Resumo'],['atributos','Atributos'],['ataques','Ataques'],['magias','Magias'],['notas','Notas'],['rolagens','Chat']];
-  const content = tab === 'resumo' ? summary() : tab === 'atributos' ? abilitiesView() : tab === 'ataques' ? attacksView() :
-    tab === 'magias' ? spellsView() : tab === 'notas' ? `<section class="panel"><h2>Registro</h2>${area('Características e talentos','features')}${area('Equipamento','equipment')}${area('Notas','notes')}</section>` : rollsView();
-  app.innerHTML = `<header><div class="brand"><img src="${import.meta.env.BASE_URL}icon.svg" alt=""><div><p class="eyebrow">D&D • 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
+  const openSections = new Set([...app.querySelectorAll('details[open][data-section]')].map(el => el.dataset.section));
+  const tabs = [['combate','Ataques e testes'],['equipamentos','Equipamentos e habilidades'],['magias','Magias']];
+  const content = tab === 'combate' ? combatView() : tab === 'equipamentos' ? equipmentView() : spellsView();
+  app.innerHTML = `<header><div class="brand"><img src="${import.meta.env.BASE_URL}icon.svg" alt=""><div><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
     <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
     <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'}</p></header>
     <nav aria-label="Seções da ficha">${tabs.map(([id,label]) => btn(label,'tab',`data-id="${id}" class="${tab === id ? 'active' : ''}"`)).join('')}</nav>
     <main>${content}</main><footer><div class="actions">${btn('Exportar ficha','export')}${btn('Importar ficha','import')}
     <input id="import-file" type="file" accept=".json,application/json" hidden></div><div id="notice" role="status">${esc(notice)}</div></footer>`;
-  if (tab === 'rolagens') {
+  for (const el of app.querySelectorAll('details[data-section]')) if (openSections.has(el.dataset.section)) el.open = true;
+  if (tab === 'combate') {
     const log = document.querySelector('#roll-chat');
     log.scrollTop = log.scrollHeight;
   }
@@ -326,6 +347,9 @@ app.addEventListener('click', async e => {
     }
   } catch (err) { toast(err.message || 'Não foi possível concluir a ação.'); }
 });
+app.addEventListener('toggle', e => {
+  if (e.target.dataset.section === 'chat' && e.target.open) refreshChat();
+}, true);
 app.addEventListener('submit', async e => {
   e.preventDefault();
   if (e.target.id === 'class-form') {
