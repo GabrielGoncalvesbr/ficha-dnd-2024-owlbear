@@ -248,7 +248,7 @@ function render() {
   const tabs = [['combate','Ataques e testes'],['equipamentos','Equipamentos e habilidades'],['magias','Magias']];
   const content = tab === 'combate' ? combatView() : tab === 'equipamentos' ? equipmentView() : spellsView();
   const portrait = tokenImageUrl(characterTokens.find(t => t.id === linkedTokenId));
-  app.innerHTML = `<header><div class="brand"><img class="sheet-portrait" src="${esc(portrait || import.meta.env.BASE_URL + 'icon.svg')}" data-fallback="${esc(import.meta.env.BASE_URL + 'icon.svg')}" alt="${portrait ? 'Token vinculado' : ''}"><div><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
+  app.innerHTML = `<header><div class="brand"><img class="sheet-portrait" src="${esc(portrait || import.meta.env.BASE_URL + 'icon.svg')}" data-fallback="${esc(import.meta.env.BASE_URL + 'icon.svg')}" alt="${portrait ? 'Token vinculado' : ''}"><div class="brand-name"><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div>${btn('✎ Editar nome','edit-name', 'class="edit-name"')}</div>
     <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
     <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'}</p></header>
     <div id="token-controls">${tokenBar()}</div>
@@ -431,6 +431,16 @@ app.addEventListener('click', async e => {
   const action = b.dataset.action, id = b.dataset.id;
   try {
     switch (action) {
+      case 'edit-name': {
+        const dialog = document.querySelector('#name-dialog');
+        const input = document.querySelector('#character-name');
+        input.value = sheet.name || '';
+        input.setCustomValidity('');
+        document.querySelector('#name-hint').textContent = linkedTokenId
+          ? 'Depois, clique em Salvar no token para compartilhar a alteração.'
+          : 'O nome será salvo nesta ficha.';
+        dialog.showModal(); input.focus(); input.select(); return;
+      }
       case 'open-token': await openToken(id); return;
       case 'link-token': await writeToken(id,true); return;
       case 'save-token': await writeToken(linkedTokenId); return;
@@ -558,6 +568,19 @@ app.addEventListener('submit', async e => {
   }
 });
 render();
+document.querySelector('#cancel-name').addEventListener('click', () => document.querySelector('#name-dialog').close());
+document.querySelector('#character-name').addEventListener('input', e => e.target.setCustomValidity(''));
+document.querySelector('#name-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const input = document.querySelector('#character-name');
+  const name = input.value.trim();
+  if (!name) { input.setCustomValidity('Informe um nome.'); input.reportValidity(); return; }
+  sheet.name = name;
+  save();
+  document.querySelector('#name-dialog').close();
+  render();
+  toast(linkedTokenId ? 'Nome alterado. Salve no token para compartilhar.' : 'Nome atualizado.');
+});
 if (OBR.isAvailable) OBR.onReady(async () => {
   connected = true;
   OBR.player.onChange(player => {

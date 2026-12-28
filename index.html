@@ -7,6 +7,17 @@
 </head>
 <body>
   <div id="app"></div>
+  <dialog id="name-dialog" aria-labelledby="name-title">
+    <form id="name-form">
+      <h2 id="name-title">Alterar nome do personagem</h2>
+      <label class="field"><span>Nome do personagem</span>
+        <input id="character-name" name="name" maxlength="150" required autocomplete="off">
+      </label>
+      <p id="name-hint" class="muted"></p>
+      <div class="actions"><button type="submit">Salvar nome</button>
+        <button type="button" id="cancel-name" class="quiet">Cancelar</button></div>
+    </form>
+  </dialog>
   <dialog id="roll-dialog" aria-labelledby="roll-title">
     <form method="dialog">
       <h2 id="roll-title">Preparar teste</h2>

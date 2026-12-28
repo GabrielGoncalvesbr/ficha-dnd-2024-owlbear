@@ -28,6 +28,8 @@ header {
   padding: 1rem 1.15rem .85rem; box-shadow: inset 0 0 0 3px var(--paper), inset 0 0 0 4px var(--line);
 }
 .brand { display: flex; align-items: center; gap: .8rem; }
+.brand-name { min-width: 0; flex: 1; }
+.edit-name { flex-shrink: 0; font-size: .75rem; border-color: var(--line); background: var(--shade); }
 .brand img { width: 48px; height: 48px; padding: 4px; border: 1px solid var(--line); border-radius: 50%; background: var(--shade); }
 .brand img.sheet-portrait { width: 62px; height: 62px; padding: 0; object-fit: cover; border: 2px solid var(--accent); }
 .eyebrow, h2, h3, .field span, .stat-box span, .ability strong {
@@ -98,8 +100,8 @@ main, .sheet-column { display: grid; gap: .8rem; min-width: 0; align-content: st
 form:not([hidden]) { margin-top: .65rem; }
 footer { padding: .2rem .2rem .7rem; }
 #notice { color: var(--accent); font-size: .8rem; min-height: 1.4em; margin-top: .5rem; }
-#roll-dialog { width: min(360px,calc(100% - 2rem)); padding: 1.1rem; border: 2px solid var(--ink); border-radius: 12px 2px 12px 2px; background: var(--paper); color: var(--ink); }
-#roll-dialog::backdrop { background: #25231d88; }
+#roll-dialog, #name-dialog { width: min(360px,calc(100% - 2rem)); padding: 1.1rem; border: 2px solid var(--ink); border-radius: 12px 2px 12px 2px; background: var(--paper); color: var(--ink); }
+#roll-dialog::backdrop, #name-dialog::backdrop { background: #25231d88; }
 .roll-options { display: flex; flex-wrap: wrap; gap: .55rem; margin: .7rem 0; border: 1px solid var(--line); }
 .roll-options legend { font-size: .8rem; color: var(--muted); }
 .roll-options label { display: flex; align-items: center; gap: .2rem; }
