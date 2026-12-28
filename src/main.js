@@ -7,7 +7,8 @@ const STORAGE = 'ficha-dnd2024-v1';
 const app = document.querySelector('#app');
 let sheet = newSheet();
 let tab = 'combate';
-let share = true;
+let attackDraft = null;
+let attackIndex = null;
 let connected = false;
 let localRolls = [];
 let roomMetadata = {};
@@ -109,16 +110,25 @@ function abilitiesView() {
 function attacksView() {
   return `<section class="panel"><h2>Ataques</h2>
     ${sheet.attacks.map((a,i) => `<article class="entry">
-      <div class="grid two"><label class="field"><span>Nome</span><input data-attack="${i}:name" value="${esc(a.name)}"></label>
-      <label class="field"><span>Atributo</span><select data-attack="${i}:ability">${abilityOptions(a.ability)}</select></label>
-      <label class="field"><span>Dano (ex. 1d8)</span><input data-attack="${i}:damage" value="${esc(a.damage)}"></label>
-      <label class="field"><span>Modificador de dano</span><input type="number" data-attack="${i}:damageBonus" min="-20" max="20" value="${a.damageBonus}"></label>
-      <label class="field"><span>Bônus extra de ataque</span><input type="number" data-attack="${i}:bonus" min="-20" max="20" value="${a.bonus}"></label>
-      <label><input type="checkbox" data-attack="${i}:proficient" ${a.proficient ? 'checked' : ''}> Proficiente</label></div>
+      <strong>${esc(a.name)}</strong><p class="muted">Dano ${esc(a.damage)} ${signed(a.damageBonus)}</p>
       <div class="actions">${btn('Atacar '+signed(mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus),'attack',`data-id="${i}"`)}
-      ${btn('Rolar dano','damage',`data-id="${i}"`)}${btn('Remover','remove-attack',`data-id="${i}" class="quiet"`)}</div>
+      ${btn('Rolar dano','damage',`data-id="${i}"`)}${btn('Editar','edit-attack',`data-id="${i}"`)}
+      ${btn('Remover','remove-attack',`data-id="${i}" class="quiet"`)}</div>
     </article>`).join('')}
-    ${btn('+ Adicionar ataque','add-attack')}</section>`;
+    ${attackDraft ? attackForm() : btn('+ Adicionar ataque','add-attack')}</section>`;
+}
+function attackForm() {
+  const a = attackDraft;
+  return `<form id="attack-form" class="entry">
+    <h3>${attackIndex === null ? 'Novo ataque' : 'Editar ataque'}</h3>
+    <div class="grid two"><label class="field"><span>Nome</span><input name="name" data-draft="name" required maxlength="150" value="${esc(a.name)}"></label>
+    <label class="field"><span>Atributo</span><select name="ability" data-draft="ability">${abilityOptions(a.ability)}</select></label>
+    <label class="field"><span>Dano (ex. 1d8)</span><input name="damage" data-draft="damage" required value="${esc(a.damage)}"></label>
+    <label class="field"><span>Modificador de dano</span><input name="damageBonus" data-draft="damageBonus" type="number" min="-20" max="20" required value="${a.damageBonus}"></label>
+    <label class="field"><span>Bônus extra de ataque</span><input name="bonus" data-draft="bonus" type="number" min="-20" max="20" required value="${a.bonus}"></label>
+    <label><input type="checkbox" data-draft="proficient" ${a.proficient ? 'checked' : ''}> Proficiente</label></div>
+    <div class="actions"><button type="submit">Salvar ataque</button>${btn('Cancelar','cancel-attack')}</div>
+  </form>`;
 }
 function spellsView() {
   return `<section class="panel"><h2>Conjuração</h2>
@@ -156,7 +166,7 @@ function rollsView() {
   return `<section class="panel"><h2>Rolagem livre</h2>
   <form id="formula-form"><label class="field"><span>Fórmula</span><input name="formula" value="1d20" required></label><button>Rolar</button></form>
   <p class="muted">Os testes oferecem opções de vantagem, desvantagem e bônus adicional antes de rolar.</p>
-  <label class="check"><input type="checkbox" data-share ${share ? 'checked' : ''}> Compartilhar rolagens no Owlbear</label></section>
+  <p class="muted">As rolagens compartilhadas geram notificações para a sala.</p></section>
   <section class="panel"><h2>Chat de rolagens</h2>
   <p class="muted">Histórico compartilhado da sala. Resultados naturais de d20 aparecem em vermelho ou verde.</p>
   <div id="roll-chat" class="roll-chat" role="log" aria-live="polite">${chatMarkup()}</div></section>`;
@@ -187,7 +197,15 @@ async function record(label, total, detail, natural = null) {
     total, detail: String(detail).slice(0,500), natural
   };
   toast(`${label}: ${total} (${detail})`);
-  if (connected && share && OBR.player.id) {
+  if (connected) {
+    const who = entry.player && entry.player !== entry.name ? `${entry.name} (${entry.player})` : entry.name;
+    try {
+      await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {
+        message: `${who}: ${entry.label} — ${total} (${entry.detail})`, natural
+      }, { destination: 'ALL' });
+    } catch { toast('Não foi possível enviar a notificação da rolagem.'); }
+  }
+  if (connected && OBR.player.id) {
     const key = CHAT_PREFIX + OBR.player.id;
     const write = pendingWrites.then(async () => {
       const metadata = await OBR.room.getMetadata();
@@ -200,7 +218,6 @@ async function record(label, total, detail, natural = null) {
     pendingWrites = write.catch(() => {});
     try {
       await write;
-      try { await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {message: `${entry.name}: ${entry.label} — ${total} (${entry.detail})`}); } catch { /* O histórico já foi salvo. */ }
       return;
     } catch { toast('Não foi possível salvar na sala. Rolagem mantida localmente.'); }
   }
@@ -253,7 +270,7 @@ app.addEventListener('change', async e => {
     el.value = '';
     return;
   }
-  if (d.share !== undefined) { share = el.checked; return; }
+  if (d.draft && attackDraft) { updateAttackDraft(el); return; }
   if (d.field) sheet[d.field] = el.type === 'number' || d.field === 'hitDie' ? Number(el.value) : el.value;
   else if (d.ability) sheet.abilities[d.ability] = Number(el.value);
   else if (d.save) sheet.saves[d.save] = el.checked;
@@ -274,6 +291,12 @@ app.addEventListener('change', async e => {
     }, 120);
   }
 });
+function updateAttackDraft(el) {
+  const key = el.dataset.draft;
+  if (!key || !attackDraft) return;
+  attackDraft[key] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+}
+app.addEventListener('input', e => updateAttackDraft(e.target));
 app.addEventListener('click', async e => {
   const b = e.target.closest('[data-action]');
   if (!b) return;
@@ -291,7 +314,7 @@ app.addEventListener('click', async e => {
         const die = rollDie(sheet.hitDie), healing = Math.max(0,die+mod(sheet.abilities.con));
         sheet.hitDiceUsed++; sheet.hp = Math.min(sheet.maxHp,sheet.hp+healing);
         if (sheet.hp > 0) { sheet.deathSuccess = 0; sheet.deathFailure = 0; }
-        commit(); toast(`Dado de vida: ${die}, cura de ${healing} PV.`); return;
+        commit(); await record('Dado de vida',healing,`Dado ${die}, cura ${healing} PV`); return;
       }
       case 'class-slots': {
         const slots = classSlots(sheet.className,sheet.level);
@@ -317,8 +340,14 @@ app.addEventListener('click', async e => {
         sheet.hp = sheet.maxHp; sheet.tempHp = 0; sheet.deathSuccess = 0; sheet.deathFailure = 0;
         sheet.hitDiceUsed = Math.max(0,sheet.hitDiceUsed-Math.max(1,Math.floor(sheet.hitDiceMax/2)));
         sheet.spellSlots.forEach(s => s.used = 0); commit(); toast('Descanso longo aplicado.'); return;
-      case 'add-attack': sheet.attacks.push({name:'Novo ataque',ability:'str',proficient:true,bonus:0,damage:'1d6',damageBonus:0}); commit(); return;
-      case 'remove-attack': sheet.attacks.splice(+id,1); commit(); return;
+      case 'add-attack':
+        if (sheet.attacks.length >= 100) { toast('Limite de 100 ataques atingido.'); return; }
+        attackIndex = null; attackDraft = {name:'',ability:'str',proficient:true,bonus:0,damage:'1d6',damageBonus:0}; render(); return;
+      case 'edit-attack': attackIndex = +id; attackDraft = {...sheet.attacks[attackIndex]}; render(); return;
+      case 'cancel-attack': attackDraft = null; attackIndex = null; render(); return;
+      case 'remove-attack':
+        if (!confirm('Remover este ataque salvo?')) return;
+        sheet.attacks.splice(+id,1); attackDraft = null; attackIndex = null; commit(); return;
       case 'attack': { const a = sheet.attacks[id]; await d20(a.name,mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus); break; }
       case 'damage': {
         const a = sheet.attacks[id];
@@ -352,6 +381,16 @@ app.addEventListener('toggle', e => {
 }, true);
 app.addEventListener('submit', async e => {
   e.preventDefault();
+  if (e.target.id === 'attack-form' && attackDraft) {
+    const a = {...attackDraft, name: attackDraft.name.trim(), damage: attackDraft.damage.trim()};
+    if (!a.name) { toast('Informe o nome do ataque.'); return; }
+    if (!/^(?:[1-9]|[1-4]\d|50)d(?:4|6|8|10|12|20|100)(?:\s*[+-]\s*\d{1,3})?$/i.test(a.damage)) {
+      toast('Informe o dano como 1d8 ou 2d6+3.'); return;
+    }
+    if (attackIndex === null) sheet.attacks.push(a);
+    else sheet.attacks[attackIndex] = a;
+    attackDraft = null; attackIndex = null; commit(); toast('Ataque salvo nesta ficha.'); return;
+  }
   if (e.target.id === 'class-form') {
     const name = new FormData(e.target).get('className'), preset = classPresets[name];
     if (!preset || !confirm('Aplicar classe inicial? As salvaguardas atuais serão substituídas.')) return;

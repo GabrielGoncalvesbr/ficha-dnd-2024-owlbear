@@ -1,0 +1,1 @@
+import{O as i}from"./index-CQjw1fbP.js";i.isAvailable&&i.onReady(()=>{i.broadcast.onMessage("br.ficha-dnd2024/roll",({data:s})=>{if(!s||typeof s.message!="string")return;const e=s.natural===1?"ERROR":s.natural===20?"SUCCESS":"INFO";i.notification.show(s.message.slice(0,240),e)})});
