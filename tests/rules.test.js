@@ -37,3 +37,4 @@ test('importação limita valores e preserva dados válidos', () => {
   assert.throws(() => normalizeSheet(null));
 });
 
+import './tokens.test.js';

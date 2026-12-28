@@ -1,5 +1,6 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor } from './chat.js';
+import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet } from './tokens.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
 
@@ -10,6 +11,12 @@ let tab = 'combate';
 let attackDraft = null;
 let attackIndex = null;
 let connected = false;
+let sceneReady = false;
+let characterTokens = [];
+let selectedTokenId = null;
+let linkedTokenId = null;
+let linkedRevision = null;
+let tokenDirty = false;
 let localRolls = [];
 let roomMetadata = {};
 let playerName = '';
@@ -29,8 +36,98 @@ try {
   if (saved) sheet = normalizeSheet(JSON.parse(saved));
 } catch { notice = 'Não foi possível carregar a ficha local.'; }
 function save() {
+  if (linkedTokenId) {
+    tokenDirty = true;
+    try { localStorage.setItem(tokenDraftKey(linkedTokenId),JSON.stringify({sheet,revision:linkedRevision})); }
+    catch { toast('Não foi possível guardar o rascunho local.'); }
+    refreshTokenBar();
+    return;
+  }
   try { localStorage.setItem(STORAGE, JSON.stringify(sheet)); }
   catch { toast('Armazenamento local indisponível. Exporte sua ficha para guardá-la.'); }
+}
+function tokenDraftKey(id) { return STORAGE + '/token-draft/' + OBR.room.id + '/' + id; }
+function localSheet() {
+  try {
+    const saved = localStorage.getItem(STORAGE);
+    return saved ? normalizeSheet(JSON.parse(saved)) : newSheet();
+  } catch { return newSheet(); }
+}
+function tokenBar() {
+  if (!connected) return '';
+  if (!sceneReady) return '<p class="muted">Abra uma cena para vincular fichas a tokens.</p>';
+  const linked = characterTokens.find(t => t.id === linkedTokenId);
+  const selected = characterTokens.find(t => t.id === selectedTokenId);
+  const available = characterTokens.filter(t => tokenSheet(t));
+  return `<div class="token-bar">
+    <strong>Fichas dos tokens</strong>
+    <p class="muted">${linkedTokenId ? 'Editando ' + esc(linked?.name || 'token vinculado') + (tokenDirty ? ' · alterações pendentes' : '') : 'Ficha local · sem vínculo'}</p>
+    <div class="actions">
+    ${selected ? btn(tokenSheet(selected) ? 'Abrir token selecionado' : 'Vincular ficha atual ao token',tokenSheet(selected) ? 'open-token' : 'link-token',`data-id="${esc(selected.id)}"`) : '<small>Selecione um token de personagem na cena.</small>'}
+    ${linkedTokenId ? btn('Salvar no token','save-token') + btn('Recarregar token','reload-token') + btn('Voltar à ficha local','local-sheet') : ''}
+    </div>
+    ${available.length ? `<label class="field"><span>Fichas vinculadas nesta cena</span><select data-token-list>
+      <option value="">Escolha uma ficha</option>${available.map(t => `<option value="${esc(t.id)}" ${t.id === linkedTokenId ? 'selected' : ''}>${esc(tokenSheet(t).sheet.name || t.name)} · ${esc(t.name)}</option>`).join('')}
+    </select></label>` : ''}
+    <small>Fichas salvas no token ficam disponíveis aos participantes da cena.</small>
+  </div>`;
+}
+function refreshTokenBar() {
+  const bar = document.querySelector('#token-controls');
+  if (bar) bar.innerHTML = tokenBar();
+}
+function updateTokenList(items) {
+  characterTokens = items.filter(isCharacterToken);
+  refreshTokenBar();
+}
+async function refreshTokens() {
+  if (!sceneReady) return;
+  try {
+    const [items, selection] = await Promise.all([OBR.scene.items.getItems(),OBR.player.getSelection()]);
+    selectedTokenId = selection?.length === 1 ? selection[0] : null;
+    updateTokenList(items);
+  } catch { toast('Não foi possível carregar os tokens da cena.'); }
+}
+function canLeaveToken() {
+  if (!tokenDirty) return true;
+  if (!confirm('Há alterações que ainda não foram salvas no token. Descartá-las?')) return false;
+  try { localStorage.removeItem(tokenDraftKey(linkedTokenId)); } catch { /* Sem armazenamento local. */ }
+  return true;
+}
+async function openToken(id, reload = false) {
+  if (!sceneReady || !id || (id === linkedTokenId && !reload)) return;
+  if (!canLeaveToken()) return;
+  const [item] = await OBR.scene.items.getItems([id]);
+  const data = isCharacterToken(item) && tokenSheet(item);
+  if (!data) { toast('Este token não possui ficha vinculada.'); return; }
+  sheet = data.sheet; linkedTokenId = id; linkedRevision = data.revision; tokenDirty = false;
+  try {
+    const draft = JSON.parse(localStorage.getItem(tokenDraftKey(id)) || 'null');
+    if (draft?.sheet && confirm('Existe um rascunho local deste token. Restaurá-lo?')) {
+      sheet = normalizeSheet(draft.sheet); linkedRevision = draft.revision; tokenDirty = true;
+    } else if (draft) localStorage.removeItem(tokenDraftKey(id));
+  } catch { /* O token continua disponível sem o rascunho. */ }
+  attackDraft = null; attackIndex = null; tab = 'combate'; render(); toast('Ficha do token aberta.');
+}
+async function writeToken(id, create = false) {
+  if (!sceneReady || !id) return;
+  const [item] = await OBR.scene.items.getItems([id]);
+  if (!isCharacterToken(item)) { toast('Token de personagem não encontrado.'); return; }
+  const existing = tokenSheet(item);
+  if (create && existing) { toast('Este token já tem uma ficha. Abra-a primeiro.'); return; }
+  if (create && tokenDirty) { toast('Salve a ficha atual no token antes de copiá-la para outro.'); return; }
+  if (create && !confirm('Vincular a ficha atual a este token? Todos os participantes da cena poderão ver os dados, incluindo notas.')) return;
+  if (!create && existing?.revision !== linkedRevision &&
+      !confirm('A ficha do token mudou desde que foi aberta. Sobrescrever a versão atual?')) return;
+  const revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
+  const data = makeTokenSheet(sheet,revision);
+  await OBR.scene.items.updateItems([id], items => {
+    for (const token of items) token.metadata[TOKEN_SHEET_KEY] = data;
+  });
+  linkedTokenId = id; linkedRevision = revision; tokenDirty = false;
+  try { localStorage.removeItem(tokenDraftKey(id)); } catch { /* Sem armazenamento local. */ }
+  await refreshTokens();
+  render(); toast('Ficha salva no token.');
 }
 function toast(message) {
   notice = message;
@@ -153,6 +250,7 @@ function render() {
   app.innerHTML = `<header><div class="brand"><img src="${import.meta.env.BASE_URL}icon.svg" alt=""><div><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
     <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
     <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'}</p></header>
+    <div id="token-controls">${tokenBar()}</div>
     <nav aria-label="Seções da ficha">${tabs.map(([id,label]) => btn(label,'tab',`data-id="${id}" class="${tab === id ? 'active' : ''}"`)).join('')}</nav>
     <main>${content}</main><footer><div class="actions">${btn('Exportar ficha','export')}${btn('Importar ficha','import')}
     <input id="import-file" type="file" accept=".json,application/json" hidden></div><div id="notice" role="status">${esc(notice)}</div></footer>`;
@@ -259,6 +357,12 @@ function commit() {
 app.addEventListener('change', async e => {
   const el = e.target;
   const d = el.dataset;
+  if (d.tokenList !== undefined) {
+    try { if (el.value) await openToken(el.value); }
+    catch { toast('Não foi possível abrir a ficha do token.'); }
+    refreshTokenBar();
+    return;
+  }
   if (el.id === 'import-file') {
     const file = el.files[0];
     if (!file) return;
@@ -303,6 +407,14 @@ app.addEventListener('click', async e => {
   const action = b.dataset.action, id = b.dataset.id;
   try {
     switch (action) {
+      case 'open-token': await openToken(id); return;
+      case 'link-token': await writeToken(id,true); return;
+      case 'save-token': await writeToken(linkedTokenId); return;
+      case 'reload-token': await openToken(linkedTokenId,true); return;
+      case 'local-sheet':
+        if (!canLeaveToken()) return;
+        linkedTokenId = null; linkedRevision = null; tokenDirty = false;
+        sheet = localSheet(); attackDraft = null; attackIndex = null; render(); return;
       case 'tab': tab = id; render(); return;
       case 'initiative': await d20('Iniciativa',mod(sheet.abilities.dex)+sheet.initiativeBonus); break;
       case 'ability': await d20(abilities.find(a => a[0] === id)[1],mod(sheet.abilities[id])); break;
@@ -424,6 +536,29 @@ app.addEventListener('submit', async e => {
 render();
 if (OBR.isAvailable) OBR.onReady(async () => {
   connected = true;
+  OBR.player.onChange(player => {
+    selectedTokenId = player.selection?.length === 1 ? player.selection[0] : null;
+    refreshTokenBar();
+  });
+  OBR.scene.items.onChange(items => {
+    updateTokenList(items);
+    const data = tokenSheet(characterTokens.find(t => t.id === linkedTokenId));
+    if (data && data.revision !== linkedRevision && !tokenDirty &&
+        !document.activeElement?.matches('input, select, textarea')) {
+      sheet = data.sheet; linkedRevision = data.revision;
+      attackDraft = null; attackIndex = null; render();
+    }
+  });
+  OBR.scene.onReadyChange(async ready => {
+    sceneReady = ready;
+    if (!ready) {
+      linkedTokenId = null; linkedRevision = null; tokenDirty = false;
+      characterTokens = []; selectedTokenId = null; sheet = localSheet();
+      attackDraft = null; attackIndex = null; render();
+    } else { await refreshTokens(); refreshTokenBar(); }
+  });
+  try { sceneReady = await OBR.scene.isReady(); if (sceneReady) await refreshTokens(); }
+  catch { toast('Não foi possível carregar a cena.'); }
   localChatKey += '/' + OBR.room.id;
   loadLocalChat();
   OBR.room.onMetadataChange(metadata => { roomMetadata = metadata; refreshChat(); });
