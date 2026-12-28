@@ -38,4 +38,5 @@ test('importação limita valores e preserva dados válidos', () => {
 });
 
 import './tokens.test.js';
+import './vital-layout.test.js';
 import './combat.test.js';
