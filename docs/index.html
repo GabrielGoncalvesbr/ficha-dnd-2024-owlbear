@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ficha D&D 2024</title>
+  <script type="module" crossorigin src="./assets/main-BqgTKoT8.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/index-CQjw1fbP.js">
+  <link rel="stylesheet" crossorigin href="./assets/main-BCffit16.css">
+</head>
+<body>
+  <div id="app"></div>
+  <dialog id="roll-dialog" aria-labelledby="roll-title">
+    <form method="dialog">
+      <h2 id="roll-title">Preparar teste</h2>
+      <p id="roll-description" class="muted"></p>
+      <fieldset class="roll-options">
+        <legend>Tipo de rolagem</legend>
+        <label><input type="radio" name="mode" value="normal" checked> Normal</label>
+        <label><input type="radio" name="mode" value="adv"> Vantagem</label>
+        <label><input type="radio" name="mode" value="dis"> Desvantagem</label>
+      </fieldset>
+      <label class="field"><span>Bônus adicional</span>
+        <input name="extra" type="number" value="0" min="-99" max="99" step="1" required>
+      </label>
+      <div class="actions">
+        <button value="roll">Rolar teste</button>
+        <button value="cancel" class="quiet" formnovalidate>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

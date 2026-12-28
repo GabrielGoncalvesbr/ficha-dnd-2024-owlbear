@@ -1,0 +1,19 @@
+{
+  "name": "ficha-dnd-2024-owlbear",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node ./node_modules/vite/bin/vite.js --host 127.0.0.1",
+    "build": "node ./node_modules/vite/bin/vite.js build",
+    "preview": "node ./node_modules/vite/bin/vite.js preview",
+    "pages": "npm run build && node ./scripts/prepare-pages.js",
+    "test": "node ./tests/rules.test.js"
+  },
+  "dependencies": {
+    "@owlbear-rodeo/sdk": "^3.1.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.0"
+  }
+}

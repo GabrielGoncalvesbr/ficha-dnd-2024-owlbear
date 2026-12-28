@@ -1,0 +1,16 @@
+{
+  "name": "Ficha D&D 2024",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "description": "Ficha de personagem com cálculos, testes, magias e pontos de vida.",
+  "author": "Ficha D&D",
+  "icon": "./icon.svg",
+  "background_url": "./background.html",
+  "action": {
+    "title": "Ficha D&D 2024",
+    "icon": "./icon.svg",
+    "popover": "./",
+    "width": 760,
+    "height": 800
+  }
+}

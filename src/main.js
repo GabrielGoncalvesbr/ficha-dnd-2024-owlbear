@@ -1,0 +1,307 @@
+import OBR from '@owlbear-rodeo/sdk';
+import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
+import './style.css';
+
+const STORAGE = 'ficha-dnd2024-v1';
+const app = document.querySelector('#app');
+let sheet = newSheet();
+let tab = 'resumo';
+let share = true;
+let connected = false;
+let history = [];
+let notice = '';
+let noticeTimer;
+try {
+  const saved = localStorage.getItem(STORAGE);
+  if (saved) sheet = normalizeSheet(JSON.parse(saved));
+} catch { notice = 'Não foi possível carregar a ficha local.'; }
+function save() {
+  try { localStorage.setItem(STORAGE, JSON.stringify(sheet)); }
+  catch { toast('Armazenamento local indisponível. Exporte sua ficha para guardá-la.'); }
+}
+function toast(message) {
+  notice = message;
+  const el = document.querySelector('#notice');
+  if (el) el.textContent = message;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    notice = '';
+    const target = document.querySelector('#notice');
+    if (target) target.textContent = '';
+  }, 4500);
+}
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const field = (label, key, type = 'text', min = '', max = '') =>
+  `<label class="field"><span>${label}</span><input data-field="${key}" type="${type}" value="${esc(sheet[key])}" ${type === 'number' ? `min="${min}" max="${max}" step="1"` : ''}></label>`;
+const num = (label,key,min,max) => field(label,key,'number',min,max);
+const area = (label,key) => `<label class="field"><span>${label}</span><textarea data-field="${key}" rows="5">${esc(sheet[key])}</textarea></label>`;
+const btn = (label, action, extra = '') => `<button type="button" data-action="${action}" ${extra}>${label}</button>`;
+const abilityOptions = selected => abilities.map(([id,name]) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${name}</option>`).join('');
+function summary() {
+  return `<section class="panel"><h2>Identidade</h2>
+    <form id="class-form"><label class="field"><span>Classe inicial para configurar proficiências</span>
+    <select name="className" required><option value="">Selecione uma classe</option>
+    ${Object.keys(classPresets).map(name => `<option ${sheet.className === name ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+    <button>Aplicar classe</button></form><div class="grid two">
+    ${field('Nome','name')}${field('Classe','className')}${field('Subclasse','subclass')}
+    ${field('Espécie','species')}${field('Antecedente','background')}${num('Nível','level',1,20)}
+    ${num('Experiência','xp',0,9999999)}
+  </div></section>
+  <section class="panel"><h2>Combate</h2><div class="grid three">
+    ${num('PV atuais','hp',0,sheet.maxHp)}${num('PV máximos','maxHp',1,9999)}${num('PV temporários','tempHp',0,9999)}
+    ${num('Classe de Armadura','ac',0,99)}${num('Deslocamento (m)','speed',0,999)}${num('Bônus de iniciativa extra','initiativeBonus',-20,20)}
+  </div><div class="actions">${btn('Iniciativa '+signed(mod(sheet.abilities.dex)+sheet.initiativeBonus),'initiative')}${btn('Dano / cura','health')}</div>
+  <form id="health-form" hidden><label class="field"><span>Quantidade</span><input name="amount" type="number" min="1" max="9999" value="1" required></label><div class="actions"><button name="kind" value="damage">Aplicar dano</button><button name="kind" value="heal">Curar</button></div></form>
+  </section>
+  <section class="panel"><h2>Descanso e sobrevivência</h2>
+  <div class="grid two">${num('Dados de vida totais','hitDiceMax',1,20)}${num('Dados de vida gastos','hitDiceUsed',0,sheet.hitDiceMax)}
+  ${num('Sucessos contra a morte','deathSuccess',0,3)}${num('Falhas contra a morte','deathFailure',0,3)}</div>
+  <label class="field"><span>Tipo de dado de vida</span><select data-field="hitDie">${[6,8,10,12].map(n => `<option value="${n}" ${sheet.hitDie === n ? 'selected' : ''}>d${n}</option>`).join('')}</select></label>
+  <div class="actions">${btn('Gastar dado de vida','hit-die')}${btn('Teste contra a morte','death')}${btn('Descanso longo','rest')}</div>
+  <p class="muted">O descanso longo recupera PV, dados de vida gastos e espaços de magia. Confirme as condições de descanso com o mestre.</p></section>`;
+}
+function abilitiesView() {
+  return `<section class="panel"><h2>Atributos e salvaguardas</h2><div class="ability-grid">
+    ${abilities.map(([id,name]) => `<article class="ability"><strong>${name}</strong>
+      <input aria-label="Valor de ${name}" data-ability="${id}" type="number" min="1" max="30" value="${sheet.abilities[id]}">
+      ${btn(signed(mod(sheet.abilities[id]))+' · Teste','ability',`data-id="${id}"`)}
+      <label><input type="checkbox" data-save="${id}" ${sheet.saves[id] ? 'checked' : ''}> Proficiente</label>
+      ${btn('Salvaguarda '+signed(mod(sheet.abilities[id])+(sheet.saves[id] ? proficiency(sheet.level) : 0)),'save',`data-id="${id}"`)}
+    </article>`).join('')}
+  </div></section><section class="panel"><h2>Perícias</h2><p class="muted">Selecione o grau de treinamento para cada perícia.</p>
+  ${skills.map(([id,name,ability]) => `<div class="skill-row"><div><strong>${name}</strong><small>${abilities.find(a => a[0] === ability)[2]}</small></div>
+    <select aria-label="Treinamento em ${name}" data-skill="${id}">
+    ${['Sem proficiência','Proficiente','Especialista'].map((v,i) => `<option value="${i}" ${(sheet.skills[id] || 0) === i ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    ${btn(signed(skillBonus(sheet,id)),'skill',`data-id="${id}"`)}</div>`).join('')}</section>`;
+}
+function attacksView() {
+  return `<section class="panel"><h2>Ataques</h2>
+    ${sheet.attacks.map((a,i) => `<article class="entry">
+      <div class="grid two"><label class="field"><span>Nome</span><input data-attack="${i}:name" value="${esc(a.name)}"></label>
+      <label class="field"><span>Atributo</span><select data-attack="${i}:ability">${abilityOptions(a.ability)}</select></label>
+      <label class="field"><span>Dano (ex. 1d8)</span><input data-attack="${i}:damage" value="${esc(a.damage)}"></label>
+      <label class="field"><span>Modificador de dano</span><input type="number" data-attack="${i}:damageBonus" min="-20" max="20" value="${a.damageBonus}"></label>
+      <label class="field"><span>Bônus extra de ataque</span><input type="number" data-attack="${i}:bonus" min="-20" max="20" value="${a.bonus}"></label>
+      <label><input type="checkbox" data-attack="${i}:proficient" ${a.proficient ? 'checked' : ''}> Proficiente</label></div>
+      <div class="actions">${btn('Atacar '+signed(mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus),'attack',`data-id="${i}"`)}
+      ${btn('Rolar dano','damage',`data-id="${i}"`)}${btn('Remover','remove-attack',`data-id="${i}" class="quiet"`)}</div>
+    </article>`).join('')}
+    ${btn('+ Adicionar ataque','add-attack')}</section>`;
+}
+function spellsView() {
+  return `<section class="panel"><h2>Conjuração</h2>
+  <label class="field"><span>Atributo de conjuração</span><select data-field="spellAbility">${abilityOptions(sheet.spellAbility)}</select></label>
+  <div class="stats"><span>CD <b>${8+proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])}</b></span>
+  ${btn('Ataque mágico '+signed(proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])),'spell-attack')}</div>
+  <h3>Espaços de magia</h3>${btn('Calcular pela classe e nível','class-slots')}<div class="slots">${sheet.spellSlots.map((s,i) => `<div class="slot"><strong>Nível ${i+1}</strong>
+    <label>Máx. <input type="number" min="0" max="9" data-slot="${i}:max" value="${s.max}"></label>
+    <label>Usados <input type="number" min="0" max="${s.max}" data-slot="${i}:used" value="${s.used}"></label></div>`).join('')}</div>
+  <p class="muted">Configure os espaços conforme sua classe e multiclasse. Espaços de Pacto podem ser anotados separadamente nas notas.</p></section>
+  <section class="panel"><h2>Magias</h2>${sheet.spells.map((s,i) => `<article class="entry">
+    <div class="grid two"><label class="field"><span>Nome</span><input data-spell="${i}:name" value="${esc(s.name)}"></label>
+    <label class="field"><span>Nível (0 = truque)</span><input type="number" min="0" max="9" data-spell="${i}:level" value="${s.level}"></label></div>
+    <label class="field"><span>Notas</span><textarea data-spell="${i}:notes">${esc(s.notes)}</textarea></label>
+    <div class="actions">${btn('Conjurar','cast',`data-id="${i}"`)}${btn('Remover','remove-spell',`data-id="${i}" class="quiet"`)}</div>
+  </article>`).join('')}${btn('+ Adicionar magia','add-spell')}</section>`;
+}
+function render() {
+  const tabs = [['resumo','Resumo'],['atributos','Atributos'],['ataques','Ataques'],['magias','Magias'],['notas','Notas'],['rolagens','Rolagens']];
+  const content = tab === 'resumo' ? summary() : tab === 'atributos' ? abilitiesView() : tab === 'ataques' ? attacksView() :
+    tab === 'magias' ? spellsView() : tab === 'notas' ? `<section class="panel"><h2>Registro</h2>${area('Características e talentos','features')}${area('Equipamento','equipment')}${area('Notas','notes')}</section>` : rollsView();
+  app.innerHTML = `<header><div class="brand"><img src="${import.meta.env.BASE_URL}icon.svg" alt=""><div><p class="eyebrow">D&D • 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div></div>
+    <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
+    <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'}</p></header>
+    <nav aria-label="Seções da ficha">${tabs.map(([id,label]) => btn(label,'tab',`data-id="${id}" class="${tab === id ? 'active' : ''}"`)).join('')}</nav>
+    <main>${content}</main><footer><div class="actions">${btn('Exportar ficha','export')}${btn('Importar ficha','import')}
+    <input id="import-file" type="file" accept=".json,application/json" hidden></div><div id="notice" role="status">${esc(notice)}</div></footer>`;
+}
+function rollsView() {
+  return `<section class="panel"><h2>Rolagem livre</h2>
+  <form id="formula-form"><label class="field"><span>Fórmula</span><input name="formula" value="1d20" required></label><button>Rolar</button></form>
+  <p class="muted">Os testes oferecem opções de vantagem, desvantagem e bônus adicional antes de rolar.</p>
+  <label class="check"><input type="checkbox" data-share ${share ? 'checked' : ''}> Compartilhar rolagens no Owlbear</label></section>
+  <section class="panel"><h2>Histórico</h2>${history.length ? history.map(h => `<div class="entry"><strong>${esc(h.label)} · ${h.total}</strong><p class="muted">${esc(h.detail)}</p></div>`).join('') : '<p class="muted">Nenhuma rolagem nesta sessão.</p>'}
+  ${btn('Limpar histórico','clear-history')}</section>`;
+}
+async function record(label, total, detail) {
+  history.unshift({label,total,detail});
+  history = history.slice(0,50);
+  toast(`${label}: ${total} (${detail})`);
+  if (connected && share) {
+    try { await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {message: `${sheet.name}: ${label} — ${total} (${detail})`}); }
+    catch { toast('Rolagem concluída, mas não foi possível compartilhá-la.'); }
+  }
+}
+function prepareRoll(label, bonus) {
+  const dialog = document.querySelector('#roll-dialog');
+  const form = dialog.querySelector('form');
+  if (dialog.open) return Promise.resolve(null);
+  form.reset();
+  dialog.returnValue = 'cancel';
+  dialog.querySelector('#roll-title').textContent = label;
+  dialog.querySelector('#roll-description').textContent = 'Bônus da ficha ' + signed(bonus);
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'roll') { resolve(null); return; }
+      const data = new FormData(form);
+      const extra = Math.trunc(clamp(data.get('extra'),-99,99));
+      const totalBonus = bonus + extra;
+      const mode = ['normal','adv','dis'].includes(data.get('mode')) ? data.get('mode') : 'normal';
+      resolve({ ...rollD20(totalBonus,mode), bonus: totalBonus, mode });
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+async function d20(label,bonus) {
+  const r = await prepareRoll(label,bonus);
+  if (!r) return;
+  const choice = r.mode === 'adv' ? ' · vantagem' : r.mode === 'dis' ? ' · desvantagem' : '';
+  return record(label,r.total,`${r.dice.join(', ')} ${signed(r.bonus)}${choice}`);
+}
+function commit() {
+  sheet = normalizeSheet(sheet);
+  save();
+  render();
+}
+app.addEventListener('change', async e => {
+  const el = e.target;
+  const d = el.dataset;
+  if (el.id === 'import-file') {
+    const file = el.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 1000000) throw new Error('Arquivo muito grande.');
+      const imported = normalizeSheet(JSON.parse(await file.text()));
+      if (confirm('Substituir a ficha atual pela ficha importada?')) { sheet = imported; commit(); toast('Ficha importada.'); }
+    } catch (err) { toast(err.message || 'Arquivo inválido.'); }
+    el.value = '';
+    return;
+  }
+  if (d.share !== undefined) { share = el.checked; return; }
+  if (d.field) sheet[d.field] = el.type === 'number' || d.field === 'hitDie' ? Number(el.value) : el.value;
+  else if (d.ability) sheet.abilities[d.ability] = Number(el.value);
+  else if (d.save) sheet.saves[d.save] = el.checked;
+  else if (d.skill) sheet.skills[d.skill] = Number(el.value);
+  else if (d.slot) {
+    const [i,k] = d.slot.split(':'); sheet.spellSlots[i][k] = Number(el.value);
+  } else if (d.attack || d.spell) {
+    const [i,k] = (d.attack || d.spell).split(':');
+    const item = d.attack ? sheet.attacks[i] : sheet.spells[i];
+    item[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+  } else return;
+  sheet = normalizeSheet(sheet);
+  save();
+  if (d.field === 'name') document.querySelector('h1').textContent = sheet.name || 'Ficha de personagem';
+  if (el.type === 'number' || el.tagName === 'SELECT' || el.type === 'checkbox') {
+    setTimeout(() => {
+      if (!document.activeElement?.matches('input, select, textarea')) render();
+    }, 120);
+  }
+});
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-action]');
+  if (!b) return;
+  const action = b.dataset.action, id = b.dataset.id;
+  try {
+    switch (action) {
+      case 'tab': tab = id; render(); return;
+      case 'initiative': await d20('Iniciativa',mod(sheet.abilities.dex)+sheet.initiativeBonus); break;
+      case 'ability': await d20(abilities.find(a => a[0] === id)[1],mod(sheet.abilities[id])); break;
+      case 'save': await d20('Salvaguarda de '+abilities.find(a => a[0] === id)[1],mod(sheet.abilities[id])+(sheet.saves[id] ? proficiency(sheet.level) : 0)); break;
+      case 'skill': await d20(skills.find(s => s[0] === id)[1],skillBonus(sheet,id)); break;
+      case 'health': { const f = document.querySelector('#health-form'); f.hidden = !f.hidden; return; }
+      case 'hit-die': {
+        if (sheet.hitDiceUsed >= sheet.hitDiceMax) { toast('Nenhum dado de vida disponível.'); return; }
+        const die = rollDie(sheet.hitDie), healing = Math.max(0,die+mod(sheet.abilities.con));
+        sheet.hitDiceUsed++; sheet.hp = Math.min(sheet.maxHp,sheet.hp+healing);
+        if (sheet.hp > 0) { sheet.deathSuccess = 0; sheet.deathFailure = 0; }
+        commit(); toast(`Dado de vida: ${die}, cura de ${healing} PV.`); return;
+      }
+      case 'class-slots': {
+        const slots = classSlots(sheet.className,sheet.level);
+        if (!slots) { toast('Classe sem tabela automática. Configure os espaços manualmente.'); return; }
+        if (!confirm('Aplicar espaços de conjuração de classe única? Em multiclasse, configure manualmente.')) return;
+        sheet.spellSlots = slots.map((max,i) => ({max,used:Math.min(max,sheet.spellSlots[i].used)}));
+        commit(); toast('Espaços atualizados.'); return;
+      }
+      case 'death': {
+        if (sheet.hp > 0 || sheet.deathSuccess >= 3 || sheet.deathFailure >= 3) { toast('O teste exige 0 PV e um estado de morte ainda não resolvido.'); return; }
+        const r = await prepareRoll('Teste contra a morte',0);
+        if (!r) return;
+        if (r.die === 20) { sheet.hp = 1; sheet.deathSuccess = 0; sheet.deathFailure = 0; }
+        else if (r.die === 1) sheet.deathFailure = Math.min(3,sheet.deathFailure+2);
+        else if (r.total >= 10) sheet.deathSuccess++;
+        else sheet.deathFailure = Math.min(3,sheet.deathFailure+1);
+        const outcome = sheet.hp === 1 ? 'Recuperou 1 PV' : `Sucessos ${sheet.deathSuccess}, falhas ${sheet.deathFailure}`;
+        await record('Teste contra a morte',r.total,`${r.dice.join(', ')} ${signed(r.bonus)} · ${outcome}`);
+        commit(); return;
+      }
+      case 'rest':
+        if (!confirm('Aplicar descanso longo e recuperar PV e espaços de magia?')) return;
+        sheet.hp = sheet.maxHp; sheet.tempHp = 0; sheet.deathSuccess = 0; sheet.deathFailure = 0;
+        sheet.hitDiceUsed = Math.max(0,sheet.hitDiceUsed-Math.max(1,Math.floor(sheet.hitDiceMax/2)));
+        sheet.spellSlots.forEach(s => s.used = 0); commit(); toast('Descanso longo aplicado.'); return;
+      case 'add-attack': sheet.attacks.push({name:'Novo ataque',ability:'str',proficient:true,bonus:0,damage:'1d6',damageBonus:0}); commit(); return;
+      case 'remove-attack': sheet.attacks.splice(+id,1); commit(); return;
+      case 'attack': { const a = sheet.attacks[id]; await d20(a.name,mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus); break; }
+      case 'damage': {
+        const a = sheet.attacks[id];
+        const r = rollFormula(a.damage);
+        const total = r.total + a.damageBonus;
+        await record('Dano · '+a.name,total,r.dice.join(', ')+' '+signed(a.damageBonus)); break;
+      }
+      case 'spell-attack': await d20('Ataque mágico',proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])); break;
+      case 'add-spell': sheet.spells.push({name:'Nova magia',level:0,notes:''}); commit(); return;
+      case 'remove-spell': sheet.spells.splice(+id,1); commit(); return;
+      case 'cast': {
+        const s = sheet.spells[id];
+        if (s.level > 0) {
+          const slot = sheet.spellSlots[s.level-1];
+          if (slot.used >= slot.max) { toast('Sem espaços disponíveis nesse nível.'); return; }
+          slot.used++; save(); render();
+        }
+        toast(s.name+' conjurada.'); return;
+      }
+      case 'clear-history': history = []; render(); return;
+      case 'import': document.querySelector('#import-file').click(); return;
+      case 'export': {
+        const blob = new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'});
+        const url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = 'ficha-dnd2024.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url),1000); return;
+      }
+    }
+  } catch (err) { toast(err.message || 'Não foi possível concluir a ação.'); }
+});
+app.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (e.target.id === 'class-form') {
+    const name = new FormData(e.target).get('className'), preset = classPresets[name];
+    if (!preset || !confirm('Aplicar classe inicial? As salvaguardas atuais serão substituídas.')) return;
+    sheet.className = name;
+    sheet.saves = Object.fromEntries(abilities.map(([id]) => [id,preset.saves.includes(id)]));
+    sheet.hitDie = preset.die;
+    sheet.hitDiceMax = sheet.level;
+    if (preset.magic) sheet.spellAbility = preset.magic;
+    commit(); toast('Classe configurada.'); return;
+  }
+  if (e.target.id === 'formula-form') {
+    try {
+      const formula = new FormData(e.target).get('formula');
+      const r = rollFormula(formula);
+      await record(formula,r.total,r.dice.join(', ')); render(); toast('Rolagem registrada.');
+    } catch (err) { toast(err.message); }
+  }
+  if (e.target.id === 'health-form') {
+    const n = Math.trunc(clamp(new FormData(e.target).get('amount'),1,9999));
+    if (e.submitter?.value === 'damage') {
+      const absorbed = Math.min(sheet.tempHp,n);
+      sheet.tempHp -= absorbed; sheet.hp = Math.max(0,sheet.hp-(n-absorbed));
+    } else {
+      sheet.hp = Math.min(sheet.maxHp,sheet.hp+n);
+      if (sheet.hp > 0) { sheet.deathSuccess = 0; sheet.deathFailure = 0; }
+    }
+    commit(); toast('Pontos de vida atualizados.');
+  }
+});
+render();
+if (OBR.isAvailable) OBR.onReady(() => { connected = true; render(); });
