@@ -1,5 +1,5 @@
 import OBR from '@owlbear-rodeo/sdk';
-import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor } from './chat.js';
+import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
 import { TOKEN_SHEET_KEY, isCharacterToken, tokenSheet, makeTokenSheet } from './tokens.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
@@ -265,27 +265,40 @@ function rollsView() {
   <form id="formula-form"><label class="field"><span>Fórmula</span><input name="formula" value="1d20" required></label><button>Rolar</button></form>
   <p class="muted">Os testes oferecem opções de vantagem, desvantagem e bônus adicional antes de rolar.</p>
   <p class="muted">As rolagens compartilhadas geram notificações para a sala.</p></section>
-  <section class="panel"><h2>Chat de rolagens</h2>
-  <p class="muted">Histórico compartilhado da sala. Resultados naturais de d20 aparecem em vermelho ou verde.</p>
+  <section class="panel chat-panel"><div class="chat-title"><span class="chat-title-icon" aria-hidden="true">◇</span><h2>Chat de rolagens</h2></div>
+  <p class="muted">Histórico da sala · 1 natural em vermelho e 20 natural em verde.</p>
   <div id="roll-chat" class="roll-chat" role="log" aria-live="polite">${chatMarkup()}</div></section>`;
 }
 function chatMarkup() {
   const entries = chatEntries(roomMetadata,localRolls);
-  if (!entries.length) return '<p class="muted">Nenhuma rolagem registrada.</p>';
+  if (!entries.length) return '<div class="chat-empty"><span aria-hidden="true">◇</span><strong>Nenhuma rolagem ainda</strong><small>As próximas rolagens aparecerão aqui.</small></div>';
+  let previousDay = '';
   return entries.map(h => {
     const color = rollColor(h.natural);
-    const tag = h.natural === 1 ? ' · 1 natural' : h.natural === 20 ? ' · 20 natural' : '';
+    const tag = h.natural === 1 ? '1 natural' : h.natural === 20 ? '20 natural' : '';
+    const identity = chatIdentity(h.name);
+    const day = chatDay(h.time);
+    const divider = day !== previousDay ? `<div class="chat-day"><span>${esc(day)}</span></div>` : '';
+    previousDay = day;
     const time = new Date(h.time).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
-    return `<article class="roll-message ${color}"><div class="roll-heading">
-      <strong>${esc(h.name)}</strong><time>${esc(time)}</time></div>
-      ${h.player && h.player !== h.name ? `<small>${esc(h.player)}</small>` : ''}
-      <div class="roll-result"><span>${esc(h.label)}</span><b>${h.total}${tag}</b></div>
-      <p>${esc(h.detail)}</p></article>`;
+    return `${divider}<article class="roll-message ${color}">
+      <div class="roll-heading"><span class="roll-avatar avatar-${identity.color}" aria-hidden="true">${esc(identity.initials)}</span>
+      <div class="roll-author"><strong>${esc(h.name)}</strong><small>${h.player ? 'Jogador: ' + esc(h.player) : 'Personagem'}</small></div>
+      <time datetime="${new Date(h.time).toISOString()}">${esc(time)}</time></div>
+      <div class="roll-result"><div class="roll-description"><span>${esc(h.label)}</span>
+      ${h.detail ? `<small>Dados: ${esc(h.detail)}</small>` : ''}</div>
+      <div class="roll-total"><small>Resultado</small><b>${h.total}</b></div></div>
+      ${tag ? `<span class="roll-badge">${esc(tag)}</span>` : ''}</article>`;
   }).join('');
 }
 function refreshChat() {
   const log = document.querySelector('#roll-chat');
-  if (log) { log.innerHTML = chatMarkup(); log.scrollTop = log.scrollHeight; }
+  if (log) {
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const top = log.scrollTop;
+    log.innerHTML = chatMarkup();
+    log.scrollTop = atBottom ? log.scrollHeight : top;
+  }
 }
 async function record(label, total, detail, natural = null) {
   const entry = {
