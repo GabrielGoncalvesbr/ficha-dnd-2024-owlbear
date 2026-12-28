@@ -1,4 +1,5 @@
 import OBR from '@owlbear-rodeo/sdk';
+import { version } from '../package.json';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
 import { resolveAttack, applyDamage } from './combat.js';
 import { TOKEN_SHEET_KEY, TOKEN_DISPLAY_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl, tokenDisplay, vitals } from './tokens.js';
@@ -306,7 +307,7 @@ function render() {
   const portrait = tokenImageUrl(characterTokens.find(t => t.id === linkedTokenId));
   app.innerHTML = `<header><div class="brand"><img class="sheet-portrait" src="${esc(portrait || import.meta.env.BASE_URL + 'icon.svg')}" data-fallback="${esc(import.meta.env.BASE_URL + 'icon.svg')}" alt="${portrait ? 'Token vinculado' : ''}"><div class="brand-name"><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div>${btn('✎ Editar nome','edit-name', 'class="edit-name"')}</div>
     <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
-    <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'}</p></header>
+    <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'} · v${esc(version)}</p></header>
     <div id="token-controls">${tokenBar()}</div>
     <nav aria-label="Seções da ficha">${tabs.map(([id,label]) => btn(label,'tab',`data-id="${id}" class="${tab === id ? 'active' : ''}"`)).join('')}</nav>
     <main>${content}</main><footer><div class="actions">${btn('Exportar ficha','export')}${btn('Importar ficha','import')}
