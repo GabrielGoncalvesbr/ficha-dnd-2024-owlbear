@@ -71,7 +71,7 @@ export function rollFormula(formula, random = Math.random) {
 }
 export function newSheet() {
   return {
-    name: 'Novo personagem', className: '', subclass: '', species: '', background: '',
+    name: '', className: '', subclass: '', species: '', background: '',
     level: 1, xp: 0, abilities: Object.fromEntries(abilities.map(([id]) => [id, 10])),
     saves: {}, skills: {}, ac: 10, speed: 9, maxHp: 10, hp: 10, tempHp: 0,
     initiativeBonus: 0, spellAbility: 'wis', spellSlots: Array.from({length: 9}, () => ({max: 0, used: 0})),

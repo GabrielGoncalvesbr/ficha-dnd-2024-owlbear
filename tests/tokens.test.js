@@ -33,3 +33,10 @@ test('vincula e recupera fichas de tokens de personagem', () => {
   token.metadata[TOKEN_SHEET_KEY] = { sheet };
   assert.equal(tokenSheet(token), null);
 });
+
+test('usa o nome do token para fichas antigas sem nome personalizado', () => {
+  const token = {name:'Poltergeist',metadata:{[TOKEN_SHEET_KEY]:makeTokenSheet({...newSheet(),name:'Novo personagem'},'r1')}};
+  assert.equal(tokenSheet(token).sheet.name,'Poltergeist');
+  token.metadata[TOKEN_SHEET_KEY].sheet.name = 'Fantasma';
+  assert.equal(tokenSheet(token).sheet.name,'Fantasma');
+});

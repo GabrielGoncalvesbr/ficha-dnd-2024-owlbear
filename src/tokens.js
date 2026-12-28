@@ -27,7 +27,13 @@ export function isCharacterToken(item) {
 export function tokenSheet(item) {
   const value = item?.metadata?.[TOKEN_SHEET_KEY];
   if (!value || typeof value.revision !== 'string' || !value.sheet || typeof value.sheet !== 'object') return null;
-  try { return { revision: value.revision, sheet: normalizeSheet(value.sheet) }; }
+  try {
+    const sheet = normalizeSheet(value.sheet);
+    if ((!sheet.name || sheet.name === 'Novo personagem') && typeof item.name === 'string' && item.name.trim()) {
+      sheet.name = item.name.trim().slice(0,150);
+    }
+    return { revision: value.revision, sheet };
+  }
   catch { return null; }
 }
 

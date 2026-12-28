@@ -1,7 +1,7 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { version } from '../package.json';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
-import { resolveAttack, applyDamage } from './combat.js';
+import { attackResult, rollAttackDamage, applyDamage } from './combat.js';
 import { TOKEN_SHEET_KEY, TOKEN_DISPLAY_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl, tokenDisplay, vitals } from './tokens.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
@@ -23,6 +23,8 @@ let playerRole = '';
 let lastVitals = '';
 let pendingVitals = Promise.resolve();
 let attackBusy = false;
+let pendingDamage = [];
+let pendingDamageKey = '';
 let localRolls = [];
 let roomMetadata = {};
 let playerName = '';
@@ -104,7 +106,10 @@ function tokenBar() {
       <select data-vitals-mode>${[['numbers','PV e CA com valores'],['bar','Barra de PV e CA'],['off','Oculto']].map(([value,label]) =>
         `<option value="${value}" ${tokenDisplay(linked) === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` : ''}
     ${available.length ? `<label class="field"><span>Fichas vinculadas nesta cena</span><select data-token-list>
-      <option value="">Escolha uma ficha</option>${available.map(t => `<option value="${esc(t.id)}" ${t.id === linkedTokenId ? 'selected' : ''}>${esc(tokenSheet(t).sheet.name || t.name)} · ${esc(t.name)}</option>`).join('')}
+      <option value="">Escolha uma ficha</option>${available.map(t => {
+        const name = tokenSheet(t).sheet.name || t.name || 'Ficha sem nome';
+        return `<option value="${esc(t.id)}" ${t.id === linkedTokenId ? 'selected' : ''}>${esc(name)}${t.name && t.name !== name ? ' · ' + esc(t.name) : ''}</option>`;
+      }).join('')}
     </select></label>` : ''}
     <small>Fichas salvas no token ficam disponíveis aos participantes da cena.</small>
   </div>`;
@@ -160,11 +165,14 @@ async function writeToken(id, create = false) {
   if (!create && existing?.revision !== linkedRevision &&
       !confirm('A ficha do token mudou desde que foi aberta. Sobrescrever a versão atual?')) return;
   const revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
-  const data = makeTokenSheet(sheet,revision);
+  const nextSheet = create && (!sheet.name || sheet.name === 'Novo personagem')
+    ? {...sheet,name: item.name?.trim().slice(0,150) || ''} : sheet;
+  const data = makeTokenSheet(nextSheet,revision);
   await OBR.scene.items.updateItems([id], items => {
     for (const token of items) token.metadata[TOKEN_SHEET_KEY] = data;
   });
   linkedTokenId = id; linkedRevision = revision; tokenDirty = false;
+  sheet = normalizeSheet(nextSheet);
   lastVitals = JSON.stringify(vitals(sheet));
   try { localStorage.removeItem(tokenDraftKey(id)); } catch { /* Sem armazenamento local. */ }
   await refreshTokens();
@@ -308,6 +316,7 @@ function render() {
   app.innerHTML = `<header><div class="brand"><img class="sheet-portrait" src="${esc(portrait || import.meta.env.BASE_URL + 'icon.svg')}" data-fallback="${esc(import.meta.env.BASE_URL + 'icon.svg')}" alt="${portrait ? 'Token vinculado' : ''}"><div class="brand-name"><p class="eyebrow">Ficha de personagem · D&D 2024</p><h1>${esc(sheet.name || 'Ficha de personagem')}</h1></div>${btn('✎ Editar nome','edit-name', 'class="edit-name"')}</div>
     <div class="stats"><span>Nível <b>${sheet.level}</b></span><span>Prof. <b>${signed(proficiency(sheet.level))}</b></span><span>Percepção passiva <b>${10+skillBonus(sheet,'perception')}</b></span></div>
     <p class="connection">${connected ? '● Conectado ao Owlbear' : 'Modo local'} · v${esc(version)}</p></header>
+    ${pendingDamageView()}
     <div id="token-controls">${tokenBar()}</div>
     <nav aria-label="Seções da ficha">${tabs.map(([id,label]) => btn(label,'tab',`data-id="${id}" class="${tab === id ? 'active' : ''}"`)).join('')}</nav>
     <main>${content}</main><footer><div class="actions">${btn('Exportar ficha','export')}${btn('Importar ficha','import')}
@@ -366,10 +375,10 @@ function refreshChat() {
     log.scrollTop = atBottom ? log.scrollHeight : top;
   }
 }
-async function record(label, total, detail, natural = null) {
+async function record(label, total, detail, natural = null, actor = null) {
   const entry = {
     id: globalThis.crypto?.randomUUID?.() || Date.now()+'-'+Math.random().toString(36).slice(2),
-    time: Date.now(), name: (sheet.name || 'Personagem').slice(0,150),
+    time: Date.now(), name: (actor?.name || sheet.name || 'Personagem').slice(0,150),
     player: playerName.slice(0,100), label: String(label).slice(0,150),
     total, detail: String(detail).slice(0,500), natural
   };
@@ -380,7 +389,7 @@ async function record(label, total, detail, natural = null) {
       await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {
         message: `${who}: ${entry.label} — ${total} (${entry.detail})`, natural,
         roll: { name: entry.name, player: entry.player, label: entry.label, total,
-          detail: entry.detail, tokenId: linkedTokenId }
+          detail: entry.detail, tokenId: actor ? actor.id : linkedTokenId }
       }, { destination: 'ALL' });
     } catch { toast('Não foi possível enviar a notificação da rolagem.'); }
   }
@@ -439,6 +448,32 @@ function prepareRoll(label, bonus, targets = null) {
     dialog.showModal();
   });
 }
+function persistDamage() {
+  if (!pendingDamageKey) return;
+  try { localStorage.setItem(pendingDamageKey,JSON.stringify(pendingDamage)); }
+  catch { toast('Não foi possível guardar os danos pendentes neste navegador.'); }
+}
+function loadDamageQueue() {
+  pendingDamageKey = STORAGE + '/damage/' + OBR.room.id + '/' + OBR.player.id;
+  try {
+    const saved = JSON.parse(localStorage.getItem(pendingDamageKey) || '[]');
+    pendingDamage = Array.isArray(saved) ? saved.filter(p => p && typeof p.id === 'string' &&
+      typeof p.targetId === 'string' && p.attack && typeof p.attack.damage === 'string')
+      .map(p => ({...p,status: p.status === 'applying' ? 'uncertain' : p.status})) : [];
+  } catch { pendingDamage = []; }
+}
+function pendingDamageView() {
+  if (!pendingDamage.length) return '';
+  return `<section class="panel pending-damage"><h2>Danos pendentes</h2>
+    ${pendingDamage.map(p => `<article class="entry">
+      <strong>${esc(p.attack.name)}${p.critical ? ' · Crítico' : ''}</strong>
+      <p class="muted">Alvo: ${esc(p.targetName)} · ${esc(p.actorName)}</p>
+      ${p.status === 'uncertain' ? '<p class="muted">Confira os PV do alvo antes de continuar. A aplicação anterior não foi confirmada.</p>' : ''}
+      <div class="actions">
+      ${p.status === 'ready' ? btn('Rolar o dano','roll-pending-damage',`data-id="${esc(p.id)}"`) : ''}
+      ${['applying','checking'].includes(p.status) ? '' : btn('Descartar','discard-pending-damage',`data-id="${esc(p.id)}" class="quiet"`)}
+      </div></article>`).join('')}</section>`;
+}
 async function targetedAttack(attack) {
   if (attackBusy) return;
   attackBusy = true;
@@ -453,33 +488,60 @@ async function targetedAttack(attack) {
     const detail = roll.dice.join(', ') + ' ' + signed(roll.bonus) + choice;
     if (!roll.targetId) { await record(attack.name,roll.total,detail,roll.die); return; }
     if (!targets.some(t => t.id === roll.targetId)) throw new Error('Alvo inválido.');
-    await pendingVitals;
-    let outcome, targetName = 'Alvo', revision = '';
-    try {
-      await OBR.scene.items.updateItems([roll.targetId], items => {
-        const token = items[0], data = isCharacterToken(token) && tokenSheet(token);
-        if (!data) return;
-        targetName = data.sheet.name || token.name || 'Alvo';
-        outcome = resolveAttack(attack,roll,data.sheet);
-        if (!outcome.hit) return;
-        revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
-        token.metadata[TOKEN_SHEET_KEY] = makeTokenSheet(applyDamage(data.sheet,outcome.damage),revision);
+    const [token] = await OBR.scene.items.getItems([roll.targetId]);
+    const data = isCharacterToken(token) && tokenSheet(token);
+    if (!data) throw new Error('A ficha do alvo não está disponível.');
+    const targetName = data.sheet.name || token.name || 'Alvo';
+    const result = attackResult(roll,data.sheet);
+    if (result.hit) {
+      pendingDamage.push({
+        id: globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random(),
+        targetId: token.id, targetName, attack, critical: result.critical,
+        actorName: sheet.name || 'Personagem', actorId: linkedTokenId, status: 'ready'
       });
-      if (!outcome) throw new Error('A ficha do alvo não está disponível.');
-      if (revision) {
-        const [updated] = await OBR.scene.items.getItems([roll.targetId]);
-        if (tokenSheet(updated)?.revision !== revision) throw new Error('Não foi possível confirmar o dano. Confira a ficha do alvo.');
-      }
-    } catch (err) {
-      await record(attack.name,roll.total,detail + ' · ' + targetName + ' · dano não confirmado',roll.die);
-      toast(err.message || 'Não foi possível atualizar o alvo. Confira a ficha com o mestre.');
-      return;
+      persistDamage();
+      render();
+      document.querySelector('.pending-damage')?.scrollIntoView({block:'nearest',behavior:'smooth'});
     }
-    const result = outcome.hit
-      ? (outcome.critical ? 'Crítico' : 'Acerto') + ' · ' + outcome.damage + ' de dano (' + outcome.dice.join(', ') + ')'
-      : 'Errou';
-    await record(attack.name,roll.total,detail + ' · ' + targetName + ' · ' + result,roll.die);
+    await record(attack.name,roll.total,detail + ' · ' + targetName + ' · ' +
+      (result.hit ? (result.critical ? 'Crítico · dano pendente' : 'Acerto · dano pendente') : 'Errou'),roll.die);
+    if (result.hit) toast('Acertou! Role o dano quando quiser.');
   } finally { attackBusy = false; }
+}
+async function rollPendingDamage(id) {
+  const entry = pendingDamage.find(p => p.id === id);
+  if (!entry || entry.status !== 'ready') return;
+  entry.status = 'checking'; render();
+  let rolled;
+  try {
+    await pendingVitals;
+    const [target] = await OBR.scene.items.getItems([entry.targetId]);
+    if (!isCharacterToken(target) || !tokenSheet(target)) throw new Error('A ficha do alvo não está disponível.');
+    rolled = rollAttackDamage(entry.attack,entry.critical);
+  } catch (err) { entry.status = 'ready'; render(); throw err; }
+  entry.status = 'applying';
+  persistDamage(); render();
+  const revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
+  try {
+    let updated = false;
+    await OBR.scene.items.updateItems([entry.targetId], items => {
+      const token = items[0], data = isCharacterToken(token) && tokenSheet(token);
+      if (!data) return;
+      token.metadata[TOKEN_SHEET_KEY] = makeTokenSheet(applyDamage(data.sheet,rolled.damage),revision);
+      updated = true;
+    });
+    const [check] = await OBR.scene.items.getItems([entry.targetId]);
+    if (!updated || tokenSheet(check)?.revision !== revision) throw new Error('Dano não confirmado.');
+  } catch {
+    entry.status = 'uncertain';
+    persistDamage(); render();
+    throw new Error('Não foi possível confirmar o dano. Confira os PV do alvo antes de repetir.');
+  }
+  pendingDamage = pendingDamage.filter(p => p.id !== id);
+  persistDamage(); render();
+  await record('Dano · ' + entry.attack.name,rolled.damage,rolled.dice.join(', ') + ' · ' + entry.targetName,
+    null,{name:entry.actorName,id:entry.actorId});
+  toast('Dano aplicado a ' + entry.targetName + '.');
 }
 async function d20(label,bonus) {
   const r = await prepareRoll(label,bonus);
@@ -562,6 +624,13 @@ app.addEventListener('click', async e => {
   const action = b.dataset.action, id = b.dataset.id;
   try {
     switch (action) {
+      case 'roll-pending-damage': await rollPendingDamage(id); return;
+      case 'discard-pending-damage': {
+        const entry = pendingDamage.find(p => p.id === id);
+        if (!entry || ['applying','checking'].includes(entry.status)) return;
+        pendingDamage = pendingDamage.filter(p => p.id !== id);
+        persistDamage(); render(); return;
+      }
       case 'edit-name': {
         const dialog = document.querySelector('#name-dialog');
         const input = document.querySelector('#character-name');
@@ -723,6 +792,7 @@ document.querySelector('#name-form').addEventListener('submit', e => {
 });
 if (OBR.isAvailable) OBR.onReady(async () => {
   connected = true;
+  loadDamageQueue();
   try { playerRole = await OBR.player.getRole(); } catch { /* Papel indisponível. */ }
   OBR.player.onChange(player => {
     selectedTokenId = player.selection?.length === 1 ? player.selection[0] : null;
