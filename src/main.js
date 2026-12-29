@@ -3,7 +3,7 @@ import { version } from '../package.json';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
 import { attackResult, rollAttackDamage, applyDamage } from './combat.js';
 import { TOKEN_SHEET_KEY, TOKEN_DISPLAY_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl, tokenDisplay, vitals } from './tokens.js';
-import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
+import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, parseDiceFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
 
 const STORAGE = 'ficha-dnd2024-v1';
@@ -269,11 +269,12 @@ function attackForm() {
     <h3>${attackIndex === null ? 'Novo ataque' : 'Editar ataque'}</h3>
     <div class="grid two"><label class="field"><span>Nome</span><input name="name" data-draft="name" required maxlength="150" value="${esc(a.name)}"></label>
     <label class="field"><span>Atributo</span><select name="ability" data-draft="ability">${abilityOptions(a.ability)}</select></label>
-    <label class="field"><span>Dano (ex. 1d8)</span><input name="damage" data-draft="damage" required value="${esc(a.damage)}"></label>
+    <label class="field"><span>Dano (ex. 1d6+1d8)</span><input name="damage" data-draft="damage" maxlength="150" required value="${esc(a.damage)}"></label>
     <label class="field"><span>Modificador de dano</span><input name="damageBonus" data-draft="damageBonus" type="number" min="-20" max="20" required value="${a.damageBonus}"></label>
     <label class="field"><span>Bônus extra de ataque</span><input name="bonus" data-draft="bonus" type="number" min="-20" max="20" required value="${a.bonus}"></label>
     <label><input type="checkbox" data-draft="proficient" ${a.proficient ? 'checked' : ''}> Proficiente</label></div>
-    <div class="actions"><button type="submit">Salvar ataque</button>${btn('Cancelar','cancel-attack')}</div>
+    <p class="muted">Adicione dados diferentes ou digite a fórmula, como 2d6+1d8+3.</p>
+    <div class="actions">${btn('+ Adicionar dado','add-damage-die')}<button type="submit">Salvar ataque</button>${btn('Cancelar','cancel-attack')}</div>
   </form>`;
 }
 function spellsView() {
@@ -539,7 +540,8 @@ async function rollPendingDamage(id) {
   }
   pendingDamage = pendingDamage.filter(p => p.id !== id);
   persistDamage(); render();
-  await record('Dano · ' + entry.attack.name,rolled.damage,rolled.dice.join(', ') + ' · ' + entry.targetName,
+  const modifier = parseDiceFormula(entry.attack.damage).modifier + entry.attack.damageBonus;
+  await record('Dano · ' + entry.attack.name,rolled.damage,rolled.dice.join(', ') + ' ' + signed(modifier) + ' · ' + entry.targetName,
     null,{name:entry.actorName,id:entry.actorId});
   toast('Dano aplicado a ' + entry.targetName + '.');
 }
@@ -692,6 +694,16 @@ app.addEventListener('click', async e => {
         attackIndex = null; attackDraft = {name:'',ability:'str',proficient:true,bonus:0,damage:'1d6',damageBonus:0}; render(); return;
       case 'edit-attack': attackIndex = +id; attackDraft = {...sheet.attacks[attackIndex]}; render(); return;
       case 'cancel-attack': attackDraft = null; attackIndex = null; render(); return;
+      case 'add-damage-die': {
+        const input = app.querySelector('[data-draft="damage"]');
+        if (!input || !attackDraft) return;
+        const value = input.value.trim();
+        const next = value ? value + '+1d6' : '1d6';
+        parseDiceFormula(next);
+        input.value = next; attackDraft.damage = next;
+        input.focus(); input.setSelectionRange(next.length - 3,next.length);
+        return;
+      }
       case 'remove-attack':
         if (!confirm('Remover este ataque salvo?')) return;
         sheet.attacks.splice(+id,1); attackDraft = null; attackIndex = null; commit(); return;
@@ -700,7 +712,7 @@ app.addEventListener('click', async e => {
         const a = sheet.attacks[id];
         const r = rollFormula(a.damage);
         const total = r.total + a.damageBonus;
-        await record('Dano · '+a.name,total,r.dice.join(', ')+' '+signed(a.damageBonus)); break;
+        await record('Dano · '+a.name,total,r.dice.join(', ')+' '+signed(parseDiceFormula(a.damage).modifier + a.damageBonus)); break;
       }
       case 'spell-attack': await d20('Ataque mágico',proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility])); break;
       case 'add-spell': {
@@ -739,9 +751,8 @@ app.addEventListener('submit', async e => {
   if (e.target.id === 'attack-form' && attackDraft) {
     const a = {...attackDraft, name: attackDraft.name.trim(), damage: attackDraft.damage.trim()};
     if (!a.name) { toast('Informe o nome do ataque.'); return; }
-    if (!/^(?:[1-9]|[1-4]\d|50)d(?:4|6|8|10|12|20|100)(?:\s*[+-]\s*\d{1,3})?$/i.test(a.damage)) {
-      toast('Informe o dano como 1d8 ou 2d6+3.'); return;
-    }
+    try { parseDiceFormula(a.damage); }
+    catch (err) { toast(err.message); return; }
     if (attackIndex === null) sheet.attacks.push(a);
     else sheet.attacks[attackIndex] = a;
     attackDraft = null; attackIndex = null; commit(); toast('Ataque salvo nesta ficha.'); return;

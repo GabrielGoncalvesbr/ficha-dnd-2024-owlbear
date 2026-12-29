@@ -62,12 +62,33 @@ export function rollD20(bonus, mode = 'normal', random = Math.random) {
   const die = mode === 'adv' ? Math.max(...dice) : mode === 'dis' ? Math.min(...dice) : dice[0];
   return { dice, die, total: die + bonus };
 }
+export function parseDiceFormula(formula) {
+  const source = String(formula).trim().replace(/\s+/g,'').toLowerCase();
+  const invalid = () => { throw new Error('Use uma fórmula como 1d6+1d8+3 (até 50 dados).'); };
+  if (!source || source.length > 150) return invalid();
+  const first = /^(\d{1,2})d(100|20|12|10|8|6|4)/.exec(source);
+  if (!first) return invalid();
+  const groups = [{count:+first[1],sides:+first[2]}];
+  let position = first[0].length, modifier = 0;
+  const term = /([+-])(?:(\d{1,2})d(100|20|12|10|8|6|4)|(\d{1,3}))/y;
+  while (position < source.length) {
+    term.lastIndex = position;
+    const match = term.exec(source);
+    if (!match) return invalid();
+    if (match[2]) {
+      if (match[1] !== '+') return invalid();
+      groups.push({count:+match[2],sides:+match[3]});
+    } else modifier += (match[1] === '-' ? -1 : 1) * +match[4];
+    position = term.lastIndex;
+  }
+  const count = groups.reduce((sum,g) => sum + g.count,0);
+  if (groups.some(g => g.count < 1) || count > 50) return invalid();
+  return {groups,modifier};
+}
 export function rollFormula(formula, random = Math.random) {
-  const match = /^\s*(\d{1,2})d(4|6|8|10|12|20|100)(?:\s*([+-])\s*(\d{1,3}))?\s*$/i.exec(formula);
-  if (!match || +match[1] < 1 || +match[1] > 50) throw new Error('Use uma fórmula como 2d6+3 (até 50 dados).');
-  const dice = Array.from({ length: +match[1] }, () => rollDie(+match[2], random));
-  const bonus = (match[3] === '-' ? -1 : 1) * +(match[4] || 0);
-  return { dice, total: dice.reduce((a,b) => a+b, bonus) };
+  const {groups,modifier} = parseDiceFormula(formula);
+  const dice = groups.flatMap(g => Array.from({length:g.count},() => rollDie(g.sides,random)));
+  return {dice,total:dice.reduce((a,b) => a+b,modifier)};
 }
 export function newSheet() {
   return {
@@ -109,7 +130,7 @@ export function normalizeSheet(input) {
   if (Array.isArray(input.attacks)) base.attacks = input.attacks.slice(0,100).filter(x => x && typeof x.name === 'string').map(x => ({
     name: x.name.slice(0,150), ability: abilities.some(([id]) => id === x.ability) ? x.ability : 'str',
     proficient: !!x.proficient, bonus: Math.trunc(clamp(x.bonus,-20,20)),
-    damage: String(x.damage || '1d6').slice(0,30), damageBonus: Math.trunc(clamp(x.damageBonus,-20,20))
+    damage: String(x.damage || '1d6').slice(0,150), damageBonus: Math.trunc(clamp(x.damageBonus,-20,20))
   }));
   return base;
 }

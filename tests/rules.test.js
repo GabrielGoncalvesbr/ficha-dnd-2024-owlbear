@@ -1,7 +1,7 @@
 import test from 'node:test';
 import './chat.test.js';
 import assert from 'node:assert/strict';
-import { mod, proficiency, skillBonus, rollD20, rollFormula, newSheet, normalizeSheet, classSlots, classPresets } from '../src/rules.js';
+import { mod, proficiency, skillBonus, rollD20, rollFormula, parseDiceFormula, newSheet, normalizeSheet, classSlots, classPresets } from '../src/rules.js';
 
 test('modificadores e proficiência por nível', () => {
   assert.equal(mod(9), -1);
@@ -20,6 +20,16 @@ test('vantagem, desvantagem e fórmulas', () => {
   assert.deepEqual(rollFormula('2d6-3', () => 0.5), {dice:[4,4],total:5});
   assert.throws(() => rollFormula('99d20'));
   assert.throws(() => rollFormula('abc'));
+});
+test('fórmulas aceitam dados de tamanhos diferentes', () => {
+  assert.deepEqual(parseDiceFormula('2d6 + 1d8 - 3'), {
+    groups:[{count:2,sides:6},{count:1,sides:8}],modifier:-3
+  });
+  assert.deepEqual(rollFormula('1d6+1d8+3',() => .5), {dice:[4,5],total:12});
+  assert.throws(() => parseDiceFormula('30d6+21d8'));
+  assert.throws(() => parseDiceFormula('1d6-1d8'));
+  assert.throws(() => parseDiceFormula('1d6+0d8'));
+  assert.throws(() => parseDiceFormula('1d6+1d7'));
 });
 test('espaços de conjuração de classe única', () => {
   assert.deepEqual(classSlots('Mago',5), [4,3,2,0,0,0,0,0,0]);

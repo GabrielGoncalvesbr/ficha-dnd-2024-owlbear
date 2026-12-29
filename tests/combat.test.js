@@ -19,3 +19,8 @@ test('dano consome PV temporários antes dos PV', () => {
   assert.equal(applyDamage(target,100).hp, 0);
   assert.equal(target.hp, 20);
 });
+test('crítico dobra cada grupo de dados e soma o modificador uma vez', () => {
+  const result = rollAttackDamage({damage:'1d6+1d8+3',damageBonus:2},true,() => .5);
+  assert.deepEqual(result.dice,[4,5,4,5]);
+  assert.equal(result.damage,23);
+});
