@@ -1,4 +1,5 @@
-import { rollFormula } from './rules.js';
+import { rollFormula, rollD20, mod, proficiency } from './rules.js';
+import { concentrationDC, typedDamage } from './encounter.js';
 
 export function attackResult(roll, target) {
   const critical = roll.die === 20;
@@ -14,7 +15,30 @@ export function rollAttackDamage(attack, critical = false, random = Math.random)
 }
 
 export function applyDamage(sheet, damage) {
+  return applyDamageDetailed(sheet,damage).sheet;
+}
+
+export function applyDamageDetailed(sheet, damage, random = Math.random) {
   const absorbed = Math.min(sheet.tempHp, Math.max(0,damage));
-  return { ...sheet, tempHp: sheet.tempHp - absorbed,
+  let next = { ...sheet, tempHp: sheet.tempHp - absorbed,
     hp: Math.max(0, sheet.hp - (Math.max(0,damage) - absorbed)) };
+  let concentration = null;
+  if (sheet.concentration && damage > 0) {
+    if (next.hp <= 0 || next.conditions?.some(c => ['incapacitated','paralyzed','petrified','stunned','unconscious'].includes(c))) {
+      concentration = {ended:true};
+      next = {...next,concentration:''};
+    } else {
+      const dc = concentrationDC(damage);
+      const bonus = mod(sheet.abilities.con) + (sheet.saves?.con ? proficiency(sheet.level) : 0);
+      const roll = rollD20(bonus,'normal',random);
+      concentration = {dc,roll:roll.total,die:roll.die,success:roll.total >= dc};
+      if (!concentration.success) next = {...next,concentration:''};
+    }
+  }
+  return {sheet:next,concentration};
+}
+
+export function applyTypedDamage(sheet, damage, type, random = Math.random) {
+  const amount = typedDamage(damage,type,sheet);
+  return {...applyDamageDetailed(sheet,amount,random),amount};
 }

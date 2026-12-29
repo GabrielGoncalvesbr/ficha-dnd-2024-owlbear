@@ -1,11 +1,21 @@
 import OBR, { buildShape, buildText } from '@owlbear-rodeo/sdk';
 import { isCharacterToken, tokenSheet, tokenDisplay } from './tokens.js';
 import { vitalLayout } from './vital-layout.js';
+import { conditions } from './encounter.js';
 
 const MARK = 'br.ficha-dnd2024/local-vitals';
 
 function indicators(token, sheet, bounds, role) {
-  const parts = vitalLayout(bounds,sheet,tokenDisplay(token) !== 'bar' || role === 'GM');
+  const parts = tokenDisplay(token) === 'off' ? [] : vitalLayout(bounds,sheet,tokenDisplay(token) !== 'bar' || role === 'GM');
+  const active = conditions.filter(([id]) => sheet.conditions.includes(id));
+  const w = Math.max(20,Math.min(bounds.width,bounds.height)), size = w * .19;
+  active.forEach(([id,,short],i) => {
+    const row = Math.floor(i/5), count = Math.min(5,active.length-row*5);
+    const x = bounds.center.x + ((i%5)-(count-1)/2)*size*1.12;
+    const y = bounds.min.y - size * (.65 + row*1.12);
+    parts.push({id:'condition-'+id,type:'CIRCLE',x,y,width:size,height:size,fill:'#684a80',stroke:'#d5bdec',strokeWidth:size*.07});
+    parts.push({id:'condition-text-'+id,type:'TEXT',x:x-size/2,y:y-size/2,width:size,height:size,size:size*.43,value:short});
+  });
   return parts.map((part,index) => {
     const builder = part.type === 'TEXT'
       ? buildText().plainText(part.value).textType('PLAIN').width(part.width)
@@ -41,7 +51,8 @@ export function startTokenVitals(role) {
         requested = false;
         const items = await OBR.scene.items.getItems();
         if (!ready || current !== generation) break;
-        const tokens = items.filter(t => isCharacterToken(t) && t.visible && tokenSheet(t) && tokenDisplay(t) !== 'off');
+        const tokens = items.filter(t => isCharacterToken(t) && t.visible && tokenSheet(t) &&
+          (tokenDisplay(t) !== 'off' || tokenSheet(t).sheet.conditions.length));
         const ids = new Set(tokens.map(t => t.id));
         for (const [id, old] of shown) {
           if (!ids.has(id)) {
@@ -58,6 +69,7 @@ export function startTokenVitals(role) {
           const bounds = await OBR.scene.items.getItemBounds([token.id]);
           if (!ready || current !== generation || !bounds.width || !bounds.height) break;
           const next = indicators(token,data.sheet,bounds,role);
+          if (!next.length) continue;
           if (old) await OBR.scene.local.deleteItems(old.ids);
           await OBR.scene.local.addItems(next);
           shown.set(token.id,{signature,ids:next.map(i => i.id)});

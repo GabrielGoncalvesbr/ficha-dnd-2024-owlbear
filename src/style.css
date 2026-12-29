@@ -167,3 +167,14 @@ footer { padding: .2rem .2rem .7rem; }
   .slots { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .hp-grid { gap: .3rem; }
 }
+.condition-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); gap: .4rem; margin: .6rem 0; }
+.condition-grid label { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+button[aria-pressed="true"] { background: #684a80; border-color: #684a80; color: white; }
+.initiative-list, .history-list { padding-left: 1.5rem; }
+.initiative-list li { padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
+.initiative-list li span { display: inline-block; min-width: 45%; }
+.initiative-list li b { margin: 0 .5rem; }
+.initiative-list .current-turn { background: #e8dfef; border-radius: 6px; }
+.history-list li { padding: .35rem 0; }
+.history-list small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.encounter-round { font-weight: 700; color: #684a80; }

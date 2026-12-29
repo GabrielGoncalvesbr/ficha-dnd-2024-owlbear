@@ -1,7 +1,8 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { version } from '../package.json';
 import { CHAT_PREFIX, ROLLS_PER_PLAYER, chatEntries, rollColor, chatIdentity, chatDay } from './chat.js';
-import { attackResult, rollAttackDamage, applyDamage } from './combat.js';
+import { attackResult, rollAttackDamage, applyDamageDetailed, applyTypedDamage } from './combat.js';
+import { conditions, damageTypes, actionKinds, initiativeOrder, advanceTurn, spellDetails } from './encounter.js';
 import { TOKEN_SHEET_KEY, TOKEN_DISPLAY_KEY, isCharacterToken, tokenSheet, makeTokenSheet, tokenImageUrl, tokenDisplay, vitals } from './tokens.js';
 import { abilities, skills, mod, proficiency, signed, clamp, skillBonus, rollD20, rollFormula, parseDiceFormula, newSheet, normalizeSheet, classPresets, classSlots, rollDie } from './rules.js';
 import './style.css';
@@ -32,6 +33,11 @@ let pendingWrites = Promise.resolve();
 let localChatKey = 'ficha-dnd2024-chat-local';
 let notice = '';
 let noticeTimer;
+const ENCOUNTER_KEY = 'br.ficha-dnd2024/encounter';
+let templates = [];
+let templateKey = 'ficha-dnd2024/bestiary';
+try { templates = JSON.parse(localStorage.getItem(templateKey) || '[]'); if (!Array.isArray(templates)) templates = []; }
+catch { templates = []; }
 function loadLocalChat() {
   try {
     const saved = JSON.parse(localStorage.getItem(localChatKey) || '[]');
@@ -178,6 +184,98 @@ async function writeToken(id, create = false) {
   await refreshTokens();
   render(); toast('Ficha salva no token.');
 }
+async function mutateToken(id, transform, expected = null) {
+  const revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
+  let result = null;
+  await OBR.scene.items.updateItems([id], items => {
+    const token = items[0], data = isCharacterToken(token) && tokenSheet(token);
+    if (!data || (expected !== null && data.revision !== expected)) return;
+    result = makeTokenSheet(transform(data.sheet),revision);
+    token.metadata[TOKEN_SHEET_KEY] = result;
+  });
+  if (!result) throw new Error('A ficha mudou ou não está disponível. Recarregue o token.');
+  const [check] = await OBR.scene.items.getItems([id]);
+  if (tokenSheet(check)?.revision !== revision) throw new Error('Não foi possível confirmar a alteração no token.');
+  return result;
+}
+async function changeEncounterState(patch) {
+  await pendingVitals;
+  const id = linkedTokenId;
+  if (id) {
+    const result = await mutateToken(id,s => ({...s,...patch}),linkedRevision);
+    if (linkedTokenId !== id) return;
+    sheet = normalizeSheet({...sheet,...patch}); linkedRevision = result.revision;
+    tokenDirty = JSON.stringify(sheet) !== JSON.stringify(result.sheet);
+    lastVitals = JSON.stringify(vitals(sheet));
+    try {
+      if (tokenDirty) localStorage.setItem(tokenDraftKey(id),JSON.stringify({sheet,revision:linkedRevision}));
+      else localStorage.removeItem(tokenDraftKey(id));
+    } catch { toast('Não foi possível guardar o rascunho local.'); }
+  } else {
+    sheet = normalizeSheet({...sheet,...patch}); save();
+  }
+  render();
+}
+function encounterData() {
+  const e = roomMetadata[ENCOUNTER_KEY];
+  if (!e || !Array.isArray(e.order) || !e.order.length || !Number.isInteger(e.index) ||
+      e.index < 0 || e.index >= e.order.length || !Number.isInteger(e.round)) return null;
+  return e;
+}
+function refreshEncounter() {
+  const el = document.querySelector('#encounter-controls');
+  if (el) el.innerHTML = encounterView();
+}
+async function saveEncounter(value) {
+  if (!connected) return;
+  await OBR.room.setMetadata({[ENCOUNTER_KEY]:value});
+  roomMetadata = {...roomMetadata,[ENCOUNTER_KEY]:value}; refreshEncounter();
+}
+function encounterView() {
+  const e = encounterData();
+  return `<section class="panel encounter-panel"><h2>Ordem de combate</h2>
+    ${e ? `<p class="encounter-round">Rodada ${e.round} · ${esc(e.order[e.index].name)}</p>
+      <ol class="initiative-list">${e.order.map((p,i) => `<li class="${i === e.index ? 'current-turn' : ''}">
+        <span>${esc(p.name)}</span><b>${p.initiative}</b>
+        ${playerRole === 'GM' ? btn('↑','move-turn',`data-id="${i}" aria-label="Mover para cima"`) : ''}</li>`).join('')}</ol>` : '<p class="muted">Nenhum combate iniciado.</p>'}
+    ${connected && playerRole === 'GM' ? `<div class="actions">
+      ${e ? btn('Próximo turno','next-turn') + btn('Encerrar combate','end-encounter') : btn('Iniciar e rolar iniciativas','start-encounter')}
+      </div>` : ''}</section>`;
+}
+function statusView() {
+  return `<section class="panel"><h2>Condições e ações</h2>
+    <div class="condition-grid">${conditions.map(([id,label,icon]) =>
+      `<button type="button" data-action="toggle-condition" data-id="${id}" aria-pressed="${sheet.conditions.includes(id)}">${icon} · ${label}</button>`).join('')}</div>
+    <h3>Economia de ações</h3><div class="actions">${actionKinds.map(([id,label]) =>
+      `<button type="button" data-action="toggle-action" data-id="${id}" aria-pressed="${sheet.actions[id]}">${label} · ${sheet.actions[id] ? 'usada' : 'disponível'}</button>`).join('')}
+    ${btn('Restaurar ações','reset-actions')}</div>
+    <h3>Concentração</h3><p class="muted">${esc(sheet.concentration || 'Nenhuma magia em concentração.')}</p>
+    ${sheet.concentration ? btn('Encerrar concentração','end-concentration') : ''}
+  </section>`;
+}
+function defensesView() {
+  return `<section class="panel"><h2>Defesas por tipo de dano</h2>
+    ${[['resistances','Resistências'],['immunities','Imunidades'],['vulnerabilities','Vulnerabilidades']].map(([key,label]) =>
+      `<details data-section="defense-${key}"><summary>${label}</summary><div class="condition-grid">
+      ${damageTypes.map(([id,name]) => `<label><input type="checkbox" data-defense="${key}:${id}" ${sheet[key].includes(id) ? 'checked' : ''}> ${name}</label>`).join('')}
+      </div></details>`).join('')}</section>`;
+}
+function bestiaryView() {
+  return `<section class="panel"><h2>Bestiário local</h2>
+    <p class="muted">Guarde modelos neste navegador para reutilizar em novas fichas.</p>
+    ${btn('Guardar ficha como modelo','save-template')}
+    ${templates.map((t,i) => `<article class="entry"><strong>${esc(t.name)}</strong><div class="actions">
+      ${btn('Usar modelo','use-template',`data-id="${i}"`)}${btn('Remover','delete-template',`data-id="${i}" class="quiet"`)}
+      </div></article>`).join('')}</section>`;
+}
+function historyView() {
+  const entries = chatEntries(roomMetadata,localRolls).slice().reverse();
+  return `<section class="panel"><h2>Histórico de combate</h2>
+    ${entries.length ? `<ol class="history-list">${entries.map(e => `<li><strong>${esc(e.name)}</strong> · ${esc(e.label)}
+      ${e.kind === 'event' ? '' : ' · ' + e.total}<small>${esc(e.detail)} · ${esc(new Date(e.time).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))}</small></li>`).join('')}</ol>`
+      : '<p class="muted">Ainda não há eventos registrados.</p>'}</section>`;
+}
+function recordEvent(label,detail,actor = null) { return record(label,0,detail,null,actor,'event'); }
 function toast(message) {
   notice = message;
   const el = document.querySelector('#notice');
@@ -214,7 +312,8 @@ function summary() {
   <p class="muted">O descanso longo recupera PV, dados de vida gastos e espaços de magia. Confirme as condições de descanso com o mestre.</p></section>`;
 }
 function combatView() {
-  return `<section class="panel combat-panel"><h2>Combate</h2>
+  return `<div id="encounter-controls">${encounterView()}</div>${statusView()}
+  <section class="panel combat-panel"><h2>Combate</h2>
     <div class="combat-stats">
       <div class="stat-box shield"><span>Classe de armadura</span>
         <input aria-label="Classe de armadura" data-field="ac" type="number" min="0" max="99" value="${sheet.ac}"></div>
@@ -232,12 +331,14 @@ function combatView() {
     <details class="sheet-details" data-section="identity"><summary>Dados do personagem e descanso</summary>${summary()}</details>
     ${attacksView()}
     <details class="sheet-details" data-section="chat"><summary>Chat de rolagens e histórico</summary>${rollsView()}</details>
+    <details class="sheet-details" data-section="combat-history"><summary>Histórico de combate</summary><div id="combat-history">${historyView()}</div></details>
   </div><div class="sheet-column">${abilitiesView()}</div></div>`;
 }
 function equipmentView() {
   return `<div class="equipment-view"><section class="panel"><h2>Equipamentos</h2>${area('Inventário e moedas','equipment')}</section>
     <section class="panel"><h2>Características e habilidades</h2>${area('Características de classe, espécie e talentos','features')}</section>
-    <section class="panel"><h2>Personalidade e anotações</h2>${area('Notas do personagem','notes')}</section></div>`;
+    <section class="panel"><h2>Personalidade e anotações</h2>${area('Notas do personagem','notes')}</section>
+    ${defensesView()}${bestiaryView()}</div>`;
 }
 function abilitiesView() {
   return `<section class="panel"><h2>Atributos e salvaguardas</h2><div class="ability-grid">
@@ -256,7 +357,7 @@ function abilitiesView() {
 function attacksView() {
   return `<section class="panel"><h2>Ataques</h2>
     ${sheet.attacks.map((a,i) => `<article class="entry">
-      <strong>${esc(a.name)}</strong><p class="muted">Dano ${esc(a.damage)} ${signed(a.damageBonus)}</p>
+      <strong>${esc(a.name)}</strong><p class="muted">Dano ${esc(a.damage)} ${signed(a.damageBonus)} · ${esc(damageTypes.find(([id]) => id === a.damageType)?.[1] || 'Sem tipo')}</p>
       <div class="actions">${btn('Mirar e atacar '+signed(mod(sheet.abilities[a.ability])+(a.proficient ? proficiency(sheet.level) : 0)+a.bonus),'attack',`data-id="${i}"`)}
       ${btn('Rolar dano','damage',`data-id="${i}"`)}${btn('Editar','edit-attack',`data-id="${i}"`)}
       ${btn('Remover','remove-attack',`data-id="${i}" class="quiet"`)}</div>
@@ -271,6 +372,8 @@ function attackForm() {
     <label class="field"><span>Atributo</span><select name="ability" data-draft="ability">${abilityOptions(a.ability)}</select></label>
     <label class="field"><span>Dano (ex. 1d6+1d8)</span><input name="damage" data-draft="damage" maxlength="150" required value="${esc(a.damage)}"></label>
     <label class="field"><span>Modificador de dano</span><input name="damageBonus" data-draft="damageBonus" type="number" min="-20" max="20" required value="${a.damageBonus}"></label>
+    <label class="field"><span>Tipo de dano</span><select data-draft="damageType">
+      <option value="">Sem tipo</option>${damageTypes.map(([id,label]) => `<option value="${id}" ${a.damageType === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     <label class="field"><span>Bônus extra de ataque</span><input name="bonus" data-draft="bonus" type="number" min="-20" max="20" required value="${a.bonus}"></label>
     <label><input type="checkbox" data-draft="proficient" ${a.proficient ? 'checked' : ''}> Proficiente</label></div>
     <p class="muted">Adicione dados diferentes ou digite a fórmula, como 2d6+1d8+3.</p>
@@ -297,11 +400,29 @@ function spellsView() {
         ${spells.length ? spells.map(s => `<article class="spell-entry">
           <div class="spell-entry-head"><strong>${esc(s.name || 'Magia sem nome')}</strong>
           ${btn('Conjurar','cast',`data-id="${s.i}"`)}</div>
+          <p class="muted">${[s.range && 'Alcance: ' + esc(s.range),s.duration && 'Duração: ' + esc(s.duration),
+            s.concentration && 'Concentração',s.save && 'Salvaguarda · CD ' + (s.dc || 8+proficiency(sheet.level)+mod(sheet.abilities[sheet.spellAbility]))].filter(Boolean).join(' · ')}</p>
+          ${level > 0 ? `<label class="field"><span>Espaço usado</span><select data-cast-slot="${s.i}">
+            ${sheet.spellSlots.map((slot,n) => n+1 >= level && slot.used < slot.max ?
+              `<option value="${n+1}">${n+1}º círculo</option>` : '').join('') || '<option value="">Sem espaço disponível</option>'}
+          </select></label>` : ''}
           <details data-section="spell-${s.i}"><summary>Editar magia</summary>
             <label class="field"><span>Nome</span><input data-spell="${s.i}:name" value="${esc(s.name)}"></label>
             <label class="field"><span>Círculo</span><select data-spell="${s.i}:level">
               ${Array.from({length:10},(_,n) => `<option value="${n}" ${n === level ? 'selected' : ''}>${n === 0 ? 'Truque' : n + 'º círculo'}</option>`).join('')}
             </select></label>
+            <div class="grid two">
+              <label class="field"><span>Alcance</span><input data-spell="${s.i}:range" value="${esc(s.range)}"></label>
+              <label class="field"><span>Duração</span><input data-spell="${s.i}:duration" value="${esc(s.duration)}"></label>
+              <label class="field"><span>Salvaguarda</span><select data-spell="${s.i}:save">
+                <option value="">Nenhuma</option>${abilities.map(([id,name]) => `<option value="${id}" ${s.save === id ? 'selected' : ''}>${name}</option>`).join('')}
+              </select></label>
+              <label class="field"><span>CD fixa (0 = ficha)</span><input type="number" min="0" max="40" data-spell="${s.i}:dc" value="${s.dc || 0}"></label>
+              <label class="field"><span>Tempo de conjuração</span><select data-spell="${s.i}:action">
+                <option value="">Outro</option>${actionKinds.map(([id,name]) => `<option value="${id}" ${s.action === id ? 'selected' : ''}>${name}</option>`).join('')}
+              </select></label>
+              <label><input type="checkbox" data-spell="${s.i}:concentration" ${s.concentration ? 'checked' : ''}> Concentração</label>
+            </div>
             <label class="field"><span>Notas</span><textarea data-spell="${s.i}:notes">${esc(s.notes)}</textarea></label>
             ${btn('Remover','remove-spell',`data-id="${s.i}" class="quiet"`)}
           </details></article>`).join('') : '<p class="circle-empty">Nenhuma magia neste círculo.</p>'}
@@ -346,7 +467,7 @@ function rollsView() {
   <div id="roll-chat" class="roll-chat" role="log" aria-live="polite">${chatMarkup()}</div></section>`;
 }
 function chatMarkup() {
-  const entries = chatEntries(roomMetadata,localRolls);
+  const entries = chatEntries(roomMetadata,localRolls).filter(h => h.kind !== 'event');
   if (!entries.length) return '<div class="chat-empty"><span aria-hidden="true">◇</span><strong>Nenhuma rolagem ainda</strong><small>As próximas rolagens aparecerão aqui.</small></div>';
   let previousDay = '';
   return entries.map(h => {
@@ -376,15 +497,15 @@ function refreshChat() {
     log.scrollTop = atBottom ? log.scrollHeight : top;
   }
 }
-async function record(label, total, detail, natural = null, actor = null) {
+async function record(label, total, detail, natural = null, actor = null, kind = 'roll') {
   const entry = {
     id: globalThis.crypto?.randomUUID?.() || Date.now()+'-'+Math.random().toString(36).slice(2),
     time: Date.now(), name: (actor?.name || sheet.name || 'Personagem').slice(0,150),
     player: playerName.slice(0,100), label: String(label).slice(0,150),
-    total, detail: String(detail).slice(0,500), natural
+    total, detail: String(detail).slice(0,500), natural, kind
   };
   if (!connected) toast(`${label}: ${total} (${detail})`);
-  if (connected) {
+  if (connected && kind !== 'event') {
     const who = entry.player && entry.player !== entry.name ? `${entry.name} (${entry.player})` : entry.name;
     try {
       await OBR.broadcast.sendMessage('br.ficha-dnd2024/roll', {
@@ -403,6 +524,7 @@ async function record(label, total, detail, natural = null, actor = null) {
       await OBR.room.setMetadata({[key]: entries});
       roomMetadata = {...roomMetadata, [key]: entries};
       refreshChat();
+      refreshHistory();
     });
     pendingWrites = write.catch(() => {});
     try {
@@ -413,6 +535,11 @@ async function record(label, total, detail, natural = null, actor = null) {
   localRolls = [...localRolls,entry].slice(-200);
   try { localStorage.setItem(localChatKey,JSON.stringify(localRolls)); } catch { /* Histórico disponível nesta sessão. */ }
   refreshChat();
+  refreshHistory();
+}
+function refreshHistory() {
+  const el = document.querySelector('#combat-history');
+  if (el) el.innerHTML = historyView();
 }
 function prepareRoll(label, bonus, targets = null) {
   const dialog = document.querySelector('#roll-dialog');
@@ -523,12 +650,14 @@ async function rollPendingDamage(id) {
   entry.status = 'applying';
   persistDamage(); render();
   const revision = globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random();
+  let resolved;
   try {
     let updated = false;
     await OBR.scene.items.updateItems([entry.targetId], items => {
       const token = items[0], data = isCharacterToken(token) && tokenSheet(token);
       if (!data) return;
-      token.metadata[TOKEN_SHEET_KEY] = makeTokenSheet(applyDamage(data.sheet,rolled.damage),revision);
+      resolved = applyTypedDamage(data.sheet,rolled.damage,entry.attack.damageType);
+      token.metadata[TOKEN_SHEET_KEY] = makeTokenSheet(resolved.sheet,revision);
       updated = true;
     });
     const [check] = await OBR.scene.items.getItems([entry.targetId]);
@@ -541,8 +670,14 @@ async function rollPendingDamage(id) {
   pendingDamage = pendingDamage.filter(p => p.id !== id);
   persistDamage(); render();
   const modifier = parseDiceFormula(entry.attack.damage).modifier + entry.attack.damageBonus;
-  await record('Dano · ' + entry.attack.name,rolled.damage,rolled.dice.join(', ') + ' ' + signed(modifier) + ' · ' + entry.targetName,
+  await record('Dano · ' + entry.attack.name,resolved.amount,rolled.dice.join(', ') + ' ' + signed(modifier) + ' · ' + entry.targetName +
+    (resolved.amount !== rolled.damage ? ' · bruto ' + rolled.damage : ''),
     null,{name:entry.actorName,id:entry.actorId});
+  if (resolved.concentration) {
+    const c = resolved.concentration;
+    await recordEvent('Concentração',c.ended ? 'Encerrada' : `CD ${c.dc} · ${c.roll} · ${c.success ? 'sucesso' : 'falha'}`,
+      {name:entry.targetName,id:entry.targetId});
+  }
   toast('Dano aplicado a ' + entry.targetName + '.');
 }
 async function d20(label,bonus) {
@@ -556,9 +691,61 @@ function commit() {
   save();
   render();
 }
+async function logConcentration(result, actor = null) {
+  if (!result) return;
+  await recordEvent('Concentração',result.ended ? 'Encerrada' :
+    `CD ${result.dc} · ${result.roll} · ${result.success ? 'sucesso' : 'falha'}`,actor);
+}
+async function restoreTurnActions(id) {
+  if (id === linkedTokenId) await changeEncounterState({actions:{}});
+  else await mutateToken(id,s => ({...s,actions:{}}));
+}
+async function startEncounter() {
+  if (!connected || playerRole !== 'GM' || !sceneReady) return;
+  const items = await OBR.scene.items.getItems();
+  const order = initiativeOrder(items.filter(t => isCharacterToken(t) && t.visible && tokenSheet(t)).map(t => {
+    const s = tokenSheet(t).sheet;
+    return {id:t.id,name:s.name,initiative:rollD20(mod(s.abilities.dex)+s.initiativeBonus).total,dex:s.abilities.dex};
+  }));
+  if (!order.length) { toast('Nenhum token com ficha na cena.'); return; }
+  await saveEncounter({round:1,index:0,order});
+  await restoreTurnActions(order[0].id);
+  await recordEvent('Início de combate',order.map(p => p.name+' '+p.initiative).join(' · '));
+  render();
+}
+async function nextTurn() {
+  if (!connected || playerRole !== 'GM') return;
+  const e = encounterData();
+  if (!e) return;
+  const items = await OBR.scene.items.getItems();
+  const live = new Set(items.filter(t => isCharacterToken(t) && t.visible && tokenSheet(t)).map(t => t.id));
+  const order = e.order.filter(p => live.has(p.id));
+  if (!order.length) { await saveEncounter(null); render(); return; }
+  let next;
+  if (live.has(e.order[e.index].id)) {
+    next = advanceTurn({...e,order,index:order.findIndex(p => p.id === e.order[e.index].id)});
+  } else {
+    const following = [...e.order.slice(e.index+1),...e.order.slice(0,e.index+1)].find(p => live.has(p.id));
+    next = {...e,order,index:order.findIndex(p => p.id === following.id),
+      round:e.round + (e.order.indexOf(following) <= e.index ? 1 : 0)};
+  }
+  await restoreTurnActions(next.order[next.index].id);
+  await saveEncounter(next);
+  await recordEvent('Turno',`Rodada ${next.round} · ${next.order[next.index].name}`);
+  render();
+}
 app.addEventListener('change', async e => {
   const el = e.target;
   const d = el.dataset;
+  if (d.defense) {
+    const [key,id] = d.defense.split(':');
+    if (!['resistances','immunities','vulnerabilities'].includes(key) || !damageTypes.some(x => x[0] === id)) return;
+    const values = new Set(sheet[key]);
+    if (el.checked) values.add(id); else values.delete(id);
+    try { await changeEncounterState({[key]:[...values]}); }
+    catch (err) { toast(err.message); render(); }
+    return;
+  }
   if (d.vitalsMode !== undefined) {
     const id = linkedTokenId;
     if (!id || playerRole !== 'GM' || !['numbers','bar','off'].includes(el.value)) return;
@@ -626,6 +813,58 @@ app.addEventListener('click', async e => {
   const action = b.dataset.action, id = b.dataset.id;
   try {
     switch (action) {
+      case 'start-encounter': await startEncounter(); return;
+      case 'next-turn': await nextTurn(); return;
+      case 'end-encounter':
+        if (playerRole === 'GM' && confirm('Encerrar o combate?')) {
+          await saveEncounter(null); await recordEvent('Fim de combate','Combate encerrado.'); render();
+        }
+        return;
+      case 'move-turn': {
+        const e = encounterData(), i = Number(id);
+        if (playerRole !== 'GM' || !e || !Number.isInteger(i) || i < 1 || i >= e.order.length) return;
+        const order = [...e.order];
+        [order[i-1],order[i]] = [order[i],order[i-1]];
+        const current = e.order[e.index].id;
+        await saveEncounter({...e,order,index:order.findIndex(p => p.id === current)}); render(); return;
+      }
+      case 'toggle-condition': {
+        const condition = conditions.find(c => c[0] === id);
+        if (!condition) return;
+        const active = sheet.conditions.includes(id);
+        const values = active ? sheet.conditions.filter(c => c !== id) : [...sheet.conditions,id];
+        const ends = !active && ['incapacitated','paralyzed','petrified','stunned','unconscious'].includes(id);
+        await changeEncounterState({conditions:values,...(ends ? {concentration:''} : {})});
+        await recordEvent('Condição',condition[1] + (active ? ' removida' : ' aplicada')); return;
+      }
+      case 'toggle-action':
+        if (!actionKinds.some(a => a[0] === id)) return;
+        await changeEncounterState({actions:{...sheet.actions,[id]:!sheet.actions[id]}}); return;
+      case 'reset-actions':
+        await changeEncounterState({actions:{}}); return;
+      case 'end-concentration':
+        await changeEncounterState({concentration:''}); await recordEvent('Concentração','Encerrada'); return;
+      case 'save-template': {
+        if (templates.length >= 50) { toast('Limite de 50 modelos locais atingido.'); return; }
+        const name = prompt('Nome do modelo',sheet.name)?.trim().slice(0,150);
+        if (!name) return;
+        const next = [...templates,{name,sheet:normalizeSheet(sheet)}];
+        localStorage.setItem(templateKey,JSON.stringify(next)); templates = next; render(); toast('Modelo guardado neste navegador.'); return;
+      }
+      case 'use-template': {
+        const template = templates[Number(id)];
+        if (!template || !confirm('Abrir este modelo como ficha local?')) return;
+        await pendingVitals;
+        if (!canLeaveToken()) return;
+        linkedTokenId = null; linkedRevision = null; tokenDirty = false;
+        sheet = normalizeSheet(template.sheet); attackDraft = null; attackIndex = null;
+        save(); render(); toast('Modelo aberto como ficha local.'); return;
+      }
+      case 'delete-template': {
+        if (!templates[Number(id)] || !confirm('Remover este modelo local?')) return;
+        const next = templates.filter((_,i) => i !== Number(id));
+        localStorage.setItem(templateKey,JSON.stringify(next)); templates = next; render(); return;
+      }
       case 'roll-pending-damage': await rollPendingDamage(id); return;
       case 'discard-pending-damage': {
         const entry = pendingDamage.find(p => p.id === id);
@@ -688,7 +927,10 @@ app.addEventListener('click', async e => {
         if (!confirm('Aplicar descanso longo e recuperar PV e espaços de magia?')) return;
         sheet.hp = sheet.maxHp; sheet.tempHp = 0; sheet.deathSuccess = 0; sheet.deathFailure = 0;
         sheet.hitDiceUsed = Math.max(0,sheet.hitDiceUsed-Math.max(1,Math.floor(sheet.hitDiceMax/2)));
-        sheet.spellSlots.forEach(s => s.used = 0); commit(); toast('Descanso longo aplicado.'); return;
+        sheet.spellSlots.forEach(s => s.used = 0);
+        await changeEncounterState({hp:sheet.hp,tempHp:0,deathSuccess:0,deathFailure:0,
+          hitDiceUsed:sheet.hitDiceUsed,spellSlots:sheet.spellSlots,actions:{},concentration:''});
+        await recordEvent('Descanso longo','Recursos recuperados.'); toast('Descanso longo aplicado.'); return;
       case 'add-attack':
         if (sheet.attacks.length >= 100) { toast('Limite de 100 ataques atingido.'); return; }
         attackIndex = null; attackDraft = {name:'',ability:'str',proficient:true,bonus:0,damage:'1d6',damageBonus:0}; render(); return;
@@ -727,11 +969,19 @@ app.addEventListener('click', async e => {
       case 'remove-spell': sheet.spells.splice(+id,1); commit(); return;
       case 'cast': {
         const s = sheet.spells[id];
+        if (!s) return;
+        const slots = sheet.spellSlots.map(slot => ({...slot}));
         if (s.level > 0) {
-          const slot = sheet.spellSlots[s.level-1];
-          if (slot.used >= slot.max) { toast('Sem espaços disponíveis nesse nível.'); return; }
-          slot.used++; save(); render();
+          const level = Number(app.querySelector(`[data-cast-slot="${id}"]`)?.value);
+          const slot = slots[level-1];
+          if (level < s.level || !slot || slot.used >= slot.max) { toast('Sem espaço disponível.'); return; }
+          slot.used++;
         }
+        if (s.concentration && sheet.concentration && !confirm('Substituir a concentração atual?')) return;
+        if (s.action && sheet.actions[s.action] && !confirm('Esta ação já foi usada. Continuar?')) return;
+        await changeEncounterState({spellSlots:slots,actions:{...sheet.actions,...(s.action ? {[s.action]:true} : {})},
+          concentration:s.concentration ? s.name : sheet.concentration});
+        await recordEvent('Magia',s.name + (s.concentration ? ' · concentração' : ''));
         toast(s.name+' conjurada.'); return;
       }
       case 'import': document.querySelector('#import-file').click(); return;
@@ -777,14 +1027,19 @@ app.addEventListener('submit', async e => {
   }
   if (e.target.id === 'health-form') {
     const n = Math.trunc(clamp(new FormData(e.target).get('amount'),1,9999));
-    if (e.submitter?.value === 'damage') {
-      const absorbed = Math.min(sheet.tempHp,n);
-      sheet.tempHp -= absorbed; sheet.hp = Math.max(0,sheet.hp-(n-absorbed));
-    } else {
-      sheet.hp = Math.min(sheet.maxHp,sheet.hp+n);
-      if (sheet.hp > 0) { sheet.deathSuccess = 0; sheet.deathFailure = 0; }
-    }
-    commit(); toast('Pontos de vida atualizados.');
+    try {
+      if (e.submitter?.value === 'damage') {
+        const result = applyDamageDetailed(sheet,n);
+        await changeEncounterState({hp:result.sheet.hp,tempHp:result.sheet.tempHp,concentration:result.sheet.concentration});
+        await logConcentration(result.concentration);
+        await recordEvent('Dano recebido',n+' PV de dano');
+      } else {
+        const hp = Math.min(sheet.maxHp,sheet.hp+n);
+        await changeEncounterState({hp,...(hp > 0 ? {deathSuccess:0,deathFailure:0} : {})});
+        await recordEvent('Cura',n+' PV de cura');
+      }
+      toast('Pontos de vida atualizados.');
+    } catch (err) { toast(err.message || 'Não foi possível atualizar os PV.'); }
   }
 });
 render();
@@ -831,7 +1086,7 @@ if (OBR.isAvailable) OBR.onReady(async () => {
   catch { toast('Não foi possível carregar a cena.'); }
   localChatKey += '/' + OBR.room.id;
   loadLocalChat();
-  OBR.room.onMetadataChange(metadata => { roomMetadata = metadata; refreshChat(); });
+  OBR.room.onMetadataChange(metadata => { roomMetadata = metadata; refreshChat(); refreshEncounter(); refreshHistory(); });
   try {
     const [metadata,name] = await Promise.all([OBR.room.getMetadata(),OBR.player.getName()]);
     roomMetadata = metadata;

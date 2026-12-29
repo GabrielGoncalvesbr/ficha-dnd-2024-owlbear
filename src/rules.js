@@ -1,3 +1,5 @@
+import { encounterFields, damageTypes, spellDetails } from './encounter.js';
+
 export const abilities = [
   ['str', 'Força', 'FOR'], ['dex', 'Destreza', 'DES'],
   ['con', 'Constituição', 'CON'], ['int', 'Inteligência', 'INT'],
@@ -97,12 +99,14 @@ export function newSheet() {
     saves: {}, skills: {}, ac: 10, speed: 9, maxHp: 10, hp: 10, tempHp: 0,
     initiativeBonus: 0, spellAbility: 'wis', spellSlots: Array.from({length: 9}, () => ({max: 0, used: 0})),
     spells: [], attacks: [], features: '', equipment: '', notes: '',
-    deathSuccess: 0, deathFailure: 0, hitDiceMax: 1, hitDiceUsed: 0, hitDie: 8
+    deathSuccess: 0, deathFailure: 0, hitDiceMax: 1, hitDiceUsed: 0, hitDie: 8,
+    ...encounterFields()
   };
 }
 export function normalizeSheet(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Ficha inválida.');
   const base = newSheet();
+  Object.assign(base,encounterFields(input));
   for (const key of ['name','className','subclass','species','background','features','equipment','notes']) {
     if (typeof input[key] === 'string') base[key] = input[key].slice(0, 30000);
   }
@@ -125,12 +129,14 @@ export function normalizeSheet(input) {
     return {max, used: Math.trunc(clamp(input.spellSlots?.[i]?.used,0,max))};
   });
   if (Array.isArray(input.spells)) base.spells = input.spells.slice(0,300).filter(x => x && typeof x.name === 'string').map(x => ({
-    name: x.name.slice(0,150), level: Math.trunc(clamp(x.level,0,9)), notes: String(x.notes || '').slice(0,3000)
+    name: x.name.slice(0,150), level: Math.trunc(clamp(x.level,0,9)), notes: String(x.notes || '').slice(0,3000),
+    ...spellDetails(x)
   }));
   if (Array.isArray(input.attacks)) base.attacks = input.attacks.slice(0,100).filter(x => x && typeof x.name === 'string').map(x => ({
     name: x.name.slice(0,150), ability: abilities.some(([id]) => id === x.ability) ? x.ability : 'str',
     proficient: !!x.proficient, bonus: Math.trunc(clamp(x.bonus,-20,20)),
-    damage: String(x.damage || '1d6').slice(0,150), damageBonus: Math.trunc(clamp(x.damageBonus,-20,20))
+    damage: String(x.damage || '1d6').slice(0,150), damageBonus: Math.trunc(clamp(x.damageBonus,-20,20)),
+    damageType: damageTypes.some(([id]) => id === x.damageType) ? x.damageType : ''
   }));
   return base;
 }

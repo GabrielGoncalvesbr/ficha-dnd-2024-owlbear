@@ -1,5 +1,6 @@
 import test from 'node:test';
 import './chat.test.js';
+import './encounter.test.js';
 import assert from 'node:assert/strict';
 import { mod, proficiency, skillBonus, rollD20, rollFormula, parseDiceFormula, newSheet, normalizeSheet, classSlots, classPresets } from '../src/rules.js';
 
