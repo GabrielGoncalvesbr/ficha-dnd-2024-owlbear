@@ -220,6 +220,13 @@ function defensesView() {
       ${damageTypes.map(([id,name]) => `<label><input type="checkbox" data-defense="${key}:${id}" ${sheet[key].includes(id) ? 'checked' : ''}> ${name}</label>`).join('')}
       </div></details>`).join('')}</section>`;
 }
+function historyView() {
+  const entries = chatEntries(roomMetadata,localRolls).slice().reverse();
+  return `<section class="panel"><h2>Histórico de combate</h2>
+    ${entries.length ? `<ol class="history-list">${entries.map(e => `<li><strong>${esc(e.name)}</strong> · ${esc(e.label)}
+      ${e.kind === 'event' ? '' : ' · ' + e.total}<small>${esc(e.detail)} · ${esc(new Date(e.time).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))}</small></li>`).join('')}</ol>`
+      : '<p class="muted">Ainda não há eventos registrados.</p>'}</section>`;
+}
 function recordEvent(label,detail,actor = null) { return record(label,0,detail,null,actor,'event'); }
 function toast(message) {
   notice = message;
