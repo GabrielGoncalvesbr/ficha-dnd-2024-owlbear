@@ -1,4 +1,4 @@
-import { encounterFields, damageTypes, spellDetails } from './encounter.js';
+import { defenseFields, damageTypes, spellDetails } from './encounter.js';
 
 export const abilities = [
   ['str', 'Força', 'FOR'], ['dex', 'Destreza', 'DES'],
@@ -100,13 +100,13 @@ export function newSheet() {
     initiativeBonus: 0, spellAbility: 'wis', spellSlots: Array.from({length: 9}, () => ({max: 0, used: 0})),
     spells: [], attacks: [], features: '', equipment: '', notes: '',
     deathSuccess: 0, deathFailure: 0, hitDiceMax: 1, hitDiceUsed: 0, hitDie: 8,
-    ...encounterFields()
+    ...defenseFields()
   };
 }
 export function normalizeSheet(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Ficha inválida.');
   const base = newSheet();
-  Object.assign(base,encounterFields(input));
+  Object.assign(base,defenseFields(input));
   for (const key of ['name','className','subclass','species','background','features','equipment','notes']) {
     if (typeof input[key] === 'string') base[key] = input[key].slice(0, 30000);
   }

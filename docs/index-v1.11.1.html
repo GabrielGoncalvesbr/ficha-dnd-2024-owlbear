@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ficha D&D 2024</title>
+  <script type="module" crossorigin src="./assets/main-BRP_CcDv.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-B5Qt9EMX.js">
+  <link rel="modulepreload" crossorigin href="./assets/tokens-Bg1mnbfa.js">
+  <link rel="modulepreload" crossorigin href="./assets/chat-Cpa5LC4w.js">
+  <link rel="stylesheet" crossorigin href="./assets/main-C_t87K0l.css">
+</head>
+<body>
+  <div id="app"></div>
+  <dialog id="name-dialog" aria-labelledby="name-title">
+    <form id="name-form">
+      <h2 id="name-title">Alterar nome do personagem</h2>
+      <label class="field"><span>Nome do personagem</span>
+        <input id="character-name" name="name" maxlength="150" required autocomplete="off">
+      </label>
+      <p id="name-hint" class="muted"></p>
+      <div class="actions"><button type="submit">Salvar nome</button>
+        <button type="button" id="cancel-name" class="quiet">Cancelar</button></div>
+    </form>
+  </dialog>
+  <dialog id="roll-dialog" aria-labelledby="roll-title">
+    <form method="dialog">
+      <h2 id="roll-title">Preparar teste</h2>
+      <p id="roll-description" class="muted"></p>
+      <label id="target-field" class="field" hidden><span>Alvo do ataque</span>
+        <select id="attack-target" name="target"></select>
+        <small id="target-hint" class="muted"></small>
+      </label>
+      <fieldset class="roll-options">
+        <legend>Tipo de rolagem</legend>
+        <label><input type="radio" name="mode" value="normal" checked> Normal</label>
+        <label><input type="radio" name="mode" value="adv"> Vantagem</label>
+        <label><input type="radio" name="mode" value="dis"> Desvantagem</label>
+      </fieldset>
+      <label class="field"><span>Bônus adicional</span>
+        <input name="extra" type="number" value="0" min="-99" max="99" step="1" required>
+      </label>
+      <div class="actions">
+        <button value="roll">Rolar teste</button>
+        <button value="cancel" class="quiet" formnovalidate>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
